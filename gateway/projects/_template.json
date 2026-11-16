@@ -1,0 +1,29 @@
+{
+  "id": "replace-me",
+  "displayName": "Example Project",
+  "enabled": false,
+  "workspace": "",
+  "testRoots": ["tests", "sandbox"],
+  "testInterpreter": "",
+  "denyFileGlobs": [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
+    "credentials*.json",
+    ".git",
+    ".git/**",
+    "**/secrets/**",
+    "**/.ssh/**",
+    "**/.aws/**"
+  ],
+  "allowFileGlobs": [".env.example", ".env.sample", ".env.template"],
+  "allowedCommands": ["git_status", "git_diff_stat"],
+  "allowedAgents": ["claude_code", "opencode"],
+  "allowedRoles": ["read_only"],
+  "instructions": ["AGENTS.md"],
+  "artifactRetentionDays": 30
+}

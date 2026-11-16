@@ -1,0 +1,81 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T07:11:34.694Z",
+  "stage": "real-read-only-agent-relay-smoke",
+  "scope": "local relay + real OpenCode agent; ChatGPT delivery NOT tested here",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
+    "session": "v1/smoke-relay-f4eb7a50"
+  },
+  "summary": {
+    "total": 7,
+    "passed": 6,
+    "failed": 1
+  },
+  "checks": [
+    {
+      "name": "real.agent_registry",
+      "status": "PASS",
+      "detail": {
+        "version": "opencode v2.3.0"
+      }
+    },
+    {
+      "name": "real.approved_read_only_job",
+      "status": "PASS",
+      "detail": {
+        "jobId": "a7f0519f-2566-4dd1-bede-969a10529c57",
+        "sessionId": "v1/smoke-relay-f4eb7a50"
+      }
+    },
+    {
+      "name": "real.bounded_wait_returns_result",
+      "status": "PASS",
+      "detail": {
+        "status": "ok",
+        "jobStatus": "failed",
+        "elapsedNote": "completed within one bounded wait"
+      }
+    },
+    {
+      "name": "real.result_retrieved_with_integrity",
+      "status": "PASS",
+      "detail": {
+        "jobStatus": "failed",
+        "exitCode": 1,
+        "artifactBytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderrPreview": ""
+      }
+    },
+    {
+      "name": "real.agent_completed_successfully",
+      "status": "FAIL",
+      "detail": "agent did not complete: status=failed exit=1 stderr=\u001b[0m\r\n> plan · qwen/qwen4-max\r\n\u001b[91m\u001b[1mError: \u001b[0mThis request requires more credits, or fewer max_tokens. You requested up to 256000 tokens, but can only afford 1783. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account\r\n\n+ actual - expected\n\n+ 'failed'\n- 'completed'\n"
+    },
+    {
+      "name": "real.acknowledged",
+      "status": "PASS",
+      "detail": {
+        "lifecycle": "acknowledged"
+      }
+    },
+    {
+      "name": "real.worktree_unchanged",
+      "status": "PASS",
+      "detail": {
+        "branch": "integration/eims-consolidated",
+        "head": "85493b2131d3e353453072559a5dfc301d75dd06",
+        "entries": 126,
+        "modified": 57,
+        "untracked": 69
+      }
+    }
+  ],
+  "limitations": [
+    "ChatGPT cannot be driven from this script: unsolicited message injection is not a supported platform capability.",
+    "The scheduled-follow-up path must be verified in the owner account before it is claimed."
+  ]
+}

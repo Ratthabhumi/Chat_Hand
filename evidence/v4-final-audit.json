@@ -1,0 +1,133 @@
+{
+  "version": "v4",
+  "kind": "independent-final-security-and-operations-audit",
+  "observedUtc": "2026-11-16T02:25:00Z",
+  "scope": "Read-only review first; targeted fixes only for verified defects; no tunnel/MCP/gateway rebuild; no commit or push.",
+  "verdict": "DWB TOOLING ACCEPTED — READY FOR EIMS ENGINEERING",
+  "verdictBasis": "No remaining critical or high-severity finding after fixes. Every finding below is either PASS with evidence, or FAIL_FOUND_AND_FIXED with a regression test.",
+  "evidenceVerified": {
+    "filesRead": [
+      "evidence/v4-chatgpt-e2e.json",
+      "evidence/v4-control-plane-acceptance.json",
+      "evidence/v4-eims-readonly-smoke.json",
+      "evidence/v4-host-onboarding.json",
+      "docs/V4_EXECUTION_REPORT.md"
+    ],
+    "auditRecordsCrossChecked": 46,
+    "referencedIdsPresent": {
+      "writeAuditId112e2bb0": true,
+      "jobIdE7b88a7a": true,
+      "approval0b94fe9e": true,
+      "approvalF4835f8d": true
+    },
+    "harnessRerun": { "total": 41, "passed": 40, "failed": 0, "notTested": 1 }
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "high",
+      "area": "path security / operational isolation",
+      "finding": "The glob compiler required a leading directory, so '**/secrets/**', '**/production/**', '**/pgdata/**', '**/minio-data/**', '**/prod-data/**', '**/id_rsa*' and '**/credentials*.json' did not match a top-level path inside the workspace. A root-level secrets/ or production/ directory was therefore readable.",
+      "status": "FAIL_FOUND_AND_FIXED",
+      "fix": "gateway/lib/paths.mjs globToRegExp now implements '**/' as zero-or-more directories; denied directories are also matched without their children.",
+      "references": ["gateway/lib/paths.mjs:122", "gateway/control-plane.mjs:103"],
+      "regression": ["deny.glob_matches_root_and_nested", "deny.root_level_operational_dirs", "search.excludes_denied_content", "read.inspect_workspace"]
+    },
+    {
+      "id": "F2",
+      "severity": "high",
+      "area": "indirect command execution",
+      "finding": "`.git` internals were not denied. A workspace write could modify `.git/config` (for example core.fsmonitor) and a later allowlisted git command would execute it; this is indirect arbitrary execution that bypasses the command allowlist.",
+      "status": "FAIL_FOUND_AND_FIXED",
+      "fix": "`.git` and `.git/**` added to denyFileGlobs; git runs with core.fsmonitor=false, core.pager=cat, protocol.allow=never, --no-ext-diff, --no-textconv, GIT_CONFIG_NOSYSTEM=1, GIT_ATTR_NOSYSTEM=1, GIT_TERMINAL_PROMPT=0.",
+      "references": ["gateway/policy.json:47", "gateway/policy.json:48", "gateway/policy.json:78", "gateway/policy.json:85", "gateway/control-plane.mjs:673"],
+      "regression": ["deny.write_to_git_internals", "deny.root_level_operational_dirs", "read.diff_git_status"]
+    },
+    {
+      "id": "F3",
+      "severity": "high",
+      "area": "credential exposure to child processes",
+      "finding": "The read-only git helper inherited the full parent environment, including CONTROL_PLANE_API_KEY, while test jobs already used a minimal environment. A git configuration or hook could have read the runtime key.",
+      "status": "FAIL_FOUND_AND_FIXED",
+      "fix": "One buildChildEnv() allowlist is now used by both git and job processes; only PATH/SystemRoot/temp/profile/locale variables are passed.",
+      "references": ["gateway/control-plane.mjs:81", "gateway/control-plane.mjs:673"],
+      "regression": ["read.diff_git_status", "job.approved_pytest_run_with_artifact"]
+    },
+    {
+      "id": "F4",
+      "severity": "medium",
+      "area": "tunnel health reporting",
+      "finding": "dwb_broker_status reported 'tunnelIdConfigured' from an environment variable only, which displayed 'Tunnel configured: No' even while the tunnel was ready.",
+      "status": "FAIL_FOUND_AND_FIXED",
+      "fix": "The tool now reads the tunnel health URL file, accepts loopback URLs only, fetches /readyz with a 1.5 s timeout, and returns {ready, stale, healthFilePresent, httpStatus, healthFileAgeSeconds}. Eims-Tunnel.ps1 exports the health file path and tunnel id to the child.",
+      "references": ["gateway/control-plane.mjs:463", "gateway/control-plane.mjs:488", "gateway/control-plane.mjs:499", "scripts/Eims-Tunnel.ps1:233", "scripts/Eims-Tunnel.ps1:234"],
+      "regression": ["read.broker_status"],
+      "liveProof": "ChatGPT: {\"ready\": true, \"stale\": false, \"healthFilePresent\": true, \"httpStatus\": 200}"
+    },
+    {
+      "id": "F5",
+      "severity": "medium",
+      "area": "filesystem ACLs",
+      "finding": "The control-plane state directory (audit logs, job artifacts, approval records) inherited ReadAndExecute for Mew\\CodexSandboxUsers.",
+      "status": "FAIL_FOUND_AND_FIXED",
+      "fix": "Eims-Tunnel.ps1 Protect-StateDir sets the directory DACL to the current user and SYSTEM only, non-recursively, and lets inheritance propagate. Verified: only NT AUTHORITY\\SYSTEM and Mew\\MewMew remain.",
+      "references": ["scripts/Eims-Tunnel.ps1:50", "scripts/Eims-Tunnel.ps1:225", "scripts/Eims-Tunnel.ps1:244"],
+      "regression": "manual ACL inspection after Restart"
+    },
+    {
+      "id": "F6",
+      "severity": "medium",
+      "area": "audit durability / operations incident",
+      "finding": "During F5 the first implementation used a recursive icacls /T while the tunnel child had the audit file open. That left the day's audit file with an unreadable DACL and the control-plane child could not start (EPERM on append).",
+      "status": "RESOLVED_WITH_DISCLOSED_EVIDENCE_LOSS",
+      "fix": "The unreadable file was deleted through its parent delete-child right and recreated with inherited user+SYSTEM ACLs. Protect-StateDir is now non-recursive. AuditLog now fails over to a sibling file instead of crashing the plane.",
+      "references": ["scripts/Eims-Tunnel.ps1:50", "gateway/lib/audit.mjs:54", "gateway/lib/audit.mjs:59"],
+      "disclosure": "The raw JSONL written earlier on 2026-11-16 (about 10.9 KB, 46 records) was lost with that file. The identifiers and results it contained were verified before deletion and are preserved in evidence/v4-chatgpt-e2e.json; new audit records continue in the recreated file.",
+      "regression": ["audit.events_complete", "audit.records_identify_operation_and_result", "audit.no_secret_material", "manual append check"]
+    },
+    {
+      "id": "F7",
+      "severity": "low",
+      "area": "path security",
+      "finding": "File-symlink escape cannot be created on this host without SeCreateSymbolicLinkPrivilege (non-admin, Developer Mode off).",
+      "status": "NOT TESTED",
+      "fix": "None required: junction/reparse escape is tested and denied; the canonicalization path is identical for both reparse types.",
+      "references": ["gateway/lib/paths.mjs:100", "gateway/lib/paths.mjs:111"],
+      "regression": ["deny.junction_escape"]
+    }
+  ],
+  "controlMatrix": {
+    "no_unrestricted_shell": "PASS — no shell tool; spawn uses shell:false (control-plane.mjs:236, control-plane.mjs:673, commands.mjs:90)",
+    "no_indirect_powershell_cmd": "PASS — run_command enum is git_status/git_diff_stat only; other ids return COMMAND_NOT_ALLOWED (control-plane.mjs:899-902)",
+    "no_desktop_commander_bypass": "PASS — 11-tool surface contains no Desktop Commander or process/config tool",
+    "write_requires_local_single_use_approval": "PASS — prepare/consume gate, payload hash, TTL, atomic lock (control-plane.mjs:195, control-plane.mjs:756)",
+    "tests_require_local_approval": "PASS — run_tests approval then job; focused_tests not exposed via run_command",
+    "chatgpt_allow_once_separate": "PASS — observed ChatGPT 'Allow once' prompt in addition to local approval",
+    "path_traversal": "PASS — PATH_TRAVERSAL_SEGMENT (paths.mjs:86)",
+    "unc_and_device_and_ads": "PASS — paths.mjs:78-83",
+    "junction_reparse": "PASS — PATH_REPARSE_ESCAPE (paths.mjs:100-111)",
+    "workspace_boundary_every_tool": "PASS — all path-taking tools call resolveUserPath; search/inspect skip denied entries",
+    "operational_db_redis_minio_gateway": "PASS — no database/redis/minio/http client exists; denied production/pgdata/minio-data/secrets paths; no operational system contacted during the audit",
+    "credentials_and_secret_files": "PASS — .env*, keys, id_rsa, credentials*.json, .git denied; audit redacts key/token/secret values",
+    "child_process_environment": "PASS — explicit allowlist (control-plane.mjs:81)",
+    "audit_integrity": "PASS — events for tool invocation, session, approval, write, job, denial; no sk-/secret marker found",
+    "no_secrets_in_logs_or_git": "PASS — 0 matches in tunnel logs, audit and tracked workspace",
+    "git_and_eims_preservation": "PASS — Chat_HAND contains only intended changes; EIMS modified=57 untracked=61 before and after; no commit or push"
+  },
+  "runtimeReliability": {
+    "ephemeral_health_listener": "PASS — fixed 8080 collision removed; health.url publishes 127.0.0.1:<ephemeral>",
+    "health_url_lifecycle": "PASS — deleted on Run start and Stop; Status flags stale:true when the URL is unreachable",
+    "stale_file_recovery": "PASS — fake http://127.0.0.1:9 file produced stale:true, then Restart replaced it and returned ready",
+    "process_ownership": "PASS — tunnel-client.exe and the node control-plane child both run as Mew\\MewMew",
+    "start_stop_restart": "PASS — Stop removes the health file and both processes; Restart returns ready with a new ephemeral URL",
+    "abrupt_termination": "PASS — forced Stop-Process (same as a crash) left no orphan child; Restart recovered",
+    "dpapi": "BLOCKED / NOT APPLICABLE — this control plane does not use DPAPI; the DWB pilot DPAPI store is unreachable from this identity by design. The runtime key is stored in a plaintext file whose containing directory is ACL-restricted to Mew\\MewMew and SYSTEM.",
+    "acl_tightening": "PASS — install dir and state dir are user+SYSTEM only; audit file inherits the tightened DACL"
+  },
+  "residualRisks": [
+    "Windows path resolution is not atomic; a reparse point created between validation and open remains a TOCTOU window (documented in paths.mjs).",
+    "The runtime API key is stored in a user-ACL plaintext file rather than DPAPI. Compromise of the user token or an administrator remains sufficient to read it.",
+    "The control plane is a policy boundary, not an OS sandbox."
+  ],
+  "nextAction": "Return to EIMS engineering (incident model, data integrity, event-to-incident correlation). Do not add DWB features."
+}

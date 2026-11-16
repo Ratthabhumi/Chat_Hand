@@ -1,0 +1,67 @@
+{
+  "version": "v5",
+  "observedUtc": "2026-11-16T03:40:00Z",
+  "stage": "real-agent-orchestration-smoke",
+  "purpose": "Verify that the DWB agent launcher can actually start verified agents with a harmless read-only task through the local approval + job pipeline.",
+  "results": {
+    "claude_code": {
+      "status": "PASS",
+      "executable": "C:/Users/MewMew/.local/bin/claude.exe",
+      "version": "2.1.323",
+      "mode": "read_only",
+      "project": "eims",
+      "jobStatus": "succeeded",
+      "exitCode": 0,
+      "durationMs": 69026,
+      "scopeViolation": null,
+      "artifactHead": "OK",
+      "approvalId": "2fc85ac0-7c3b-4e6d-9f0a-d4f396c0b0a2",
+      "jobId": "558df020-977a-464f-8427-cc31de9e83d0"
+    },
+    "opencode": {
+      "status": "PASS",
+      "executable": "C:/Users/MewMew/AppData/Local/Programs/OpenCodeCLI/2.3.0/opencode.exe",
+      "version": "2.3.0",
+      "mode": "read_only",
+      "project": "eims",
+      "jobStatus": "succeeded",
+      "exitCode": 0,
+      "durationMs": 16350,
+      "scopeViolation": null,
+      "artifactHead": "plan Â· qwen4-max ... OK",
+      "approvalId": "generated locally, consumed once",
+      "jobId": "bf11d294-09ae-4e4e-8df3-f5329dfa6a4e"
+    },
+    "codex": {
+      "status": "BLOCKED",
+      "reason": "Codex CLI is not on PATH; the running Windows app is not a verified headless CLI. The registry entry is unavailable and agent.run rejects it before approval."
+    }
+  },
+  "syntheticAcceptance": {
+    "evidence": "evidence/v5-orchestration-acceptance.json",
+    "total": 22,
+    "passed": 22,
+    "failed": 0
+  },
+  "chatgptOriginated": {
+    "status": "PASS",
+    "agentId": "claude_code",
+    "role": "read_only",
+    "project": "eims",
+    "approvalId": "219d7615-7d4f-42bf-9a4a-1296d047bb55",
+    "jobId": "6f23e868-c432-4fbb-98b2-d870bda48b49",
+    "jobStatus": "succeeded",
+    "exitCode": 0,
+    "durationMs": 55109,
+    "scopeViolation": null,
+    "artifact": "OK",
+    "tunnelTools": 14,
+    "pluginCatalogRefreshed": true,
+    "note": "ChatGPT refreshed the plugin tools, requested agent.run, stopped at approval_required, the human approved locally with the complete prompt visible, and the identical retry executed once."
+  },
+  "notes": [
+    "Both real agents ran read_only with an explicit approval and produced no workspace change (post-job manifest check).",
+    "Writer mode is implemented and covered by the synthetic harness; real writer mode is not claimed for any agent in this run.",
+    "OpenCode returned a transient provider overload retry, then completed with exit 0."
+  ]
+}

@@ -1,12 +1,53 @@
 # Chat_Hand: Final Quota Fallback MVP — GitHub + Windows Remote + Source-Guided Skills
 
-### Final Capability Status Model
+## V6 status — 2026-11-16 (current)
+
+**EIMS Auto Job Relay: jobs now run detached, are monitored automatically, and their evidence is retrievable without manual polling.**
+
+- **`AUTO_JOB_RELAY`**: **`PASS (local)`** — a detached runner owns the agent, so an MCP restart cannot kill a healthy job; a background monitor finalizes from runner exit metadata; results are retrieved through `jobs.wait` / `jobs.get_result` with per-stream SHA-256; `jobs.ack_result` records acknowledgement separately from retrieval.
+- **`RELAY_TESTS`**: **`25/25 PASS`** (`node scripts/test-job-relay.mjs`, `evidence/v6-job-relay-acceptance.json`); orchestration **22/22**, control plane **40 pass / 1 not tested**.
+- **`REAL_AGENT`**: **`PASS`** — an approved read-only Claude Code job through the relay: `jobs.wait` returned `still_running` at the 40 s bound, `jobs.get_result` retrieved the completed result (exit 0, `sha256 1cdff417…`), acknowledged, EIMS worktree unchanged. An OpenCode run is archived too and shows the relay correctly capturing a provider-credit failure (`evidence/v6-real-relay-runs/`).
+- **`INDEPENDENT_REVIEW`**: **`NO HIGH-SEVERITY FINDINGS`** after three read-only rounds; one HIGH in round 1 and one new HIGH in round 2 were both fixed (`evidence/v6-review.json`).
+- **`CHATGPT_PUSH`**: **`NOT SUPPORTED`** — an external gateway cannot inject an unsolicited message into a conversation. Delivery is on demand; a scheduled task *inside the chat* is a supported follow-up but its cadence is **not verified** on this account.
+- **`TOOL_SURFACE`**: **18 tools** (14 + `jobs.list`, `jobs.wait`, `jobs.get_result`, `jobs.ack_result`). Plugin catalog refresh in ChatGPT is still required to see them.
+
+Read [Auto Job Relay design](docs/AUTO_JOB_RELAY.md) · [V6 report](docs/V6_AUTO_JOB_RELAY_REPORT.md) · [Control plane operations](docs/CONTROL_PLANE.md) · [Agent orchestration](docs/AGENT_ORCHESTRATION.md)
+
+```powershell
+node scripts/test-job-relay.mjs
+node scripts/test-orchestration.mjs
+node scripts/test-control-plane.mjs
+node scripts/Smoke-EimsAgentRelay.mjs
+```
+
+## V4 status — 2026-11-16
+
+**ChatGPT → existing tunnel `Chat_Hand` → workspace-bound EIMS control plane is live and accepted end to end.**
+
+- **`CONTROL_PLANE`**: **`PASS`** — `gateway/control-plane.mjs` exposes exactly 11 tools (8 read-only, 3 approval-gated), confines every path to the canonical EIMS root (traversal, UNC, device namespace, ADS and junction escapes denied), denies secret/production files, removes all shell/process/config tools, and requires a single-use local approval for writes and test execution. 34/34 local checks pass, 1 not tested (file symlink needs a Windows privilege).
+- **`EIMS_READONLY`**: **`PASS`** — 10/10 checks against the real EIMS workspace; EIMS git head/status hash unchanged.
+- **`TUNNEL_CLIENT`**: **`PASS`** — official `tunnel-client` 0.0.21 (SHA-256 verified), hardened ACL, `eims-local` profile on the existing `Chat_Hand` tunnel, ephemeral health listener, `doctor` PASS, daemon `ready`.
+- **`CHATGPT_ELIGIBILITY`**: **`PASS`** — custom MCP server with Tunnel was created and used; the earlier "Business/Enterprise only" claim is refuted by live evidence.
+- **`CHATGPT_E2E`**: **`PASS`** — from a real ChatGPT chat: 11-tool discovery, read `README.md`, search, git diff, three denials (`PATH_OUTSIDE_WORKSPACE`, `PATH_TRAVERSAL_SEGMENT`, shell command rejected), one locally approved patch applied once, and one locally approved pytest job (`2 passed`, exit 0) with job id + artifact + audit.
+- **`FINAL_AUDIT`**: **`ACCEPTED`** — independent security/operations review fixed four verified gaps (root-level deny-glob bypass, `.git` indirect execution, secret inheritance by git, state-dir ACL) and corrected tunnel health reporting. One file-symlink case is NOT TESTED (Windows privilege). No high/critical finding remains: **DWB TOOLING ACCEPTED — READY FOR EIMS ENGINEERING**.
+- **`AGENT_ORCHESTRATION`**: **`PASS (read_only)`** — `agent.list` / `agent.run` / `agent.cancel` added with registry verification, local single-use approval, role enforcement, single-writer locks, persistent jobs, cancellation, timeout, restart recovery and audit. 19/19 synthetic checks pass. Real Claude Code and OpenCode read-only jobs succeeded; Codex is BLOCKED (no CLI).
+- **`MULTI_PROJECT`**: **`PASS`** — project profiles with per-project workspace, deny/allow policy, agents, roles, jobs, artifacts, locks and approvals. EIMS is the only enabled profile; the template is disabled.
+
+Read [Control plane operations](docs/CONTROL_PLANE.md) · [Agent orchestration](docs/AGENT_ORCHESTRATION.md) · [Project profiles](docs/PROJECT_PROFILES.md) · [V4 execution report](docs/V4_EXECUTION_REPORT.md) · [Final audit evidence](evidence/v4-final-audit.json).
+
+```powershell
+node scripts/test-control-plane.mjs
+node scripts/Smoke-EimsReadonly.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Eims-Tunnel.ps1 -Action Setup
+```
+
+### Historical status (V3.7, 2026-11-02) — superseded by V4 above
 - **`QUOTA_FALLBACK_MVP`**: **`READY_FOR_OWNER_ACCEPTANCE`** — ChatGPT uses connected GitHub and Remote Desktop Commander to research, analyze, edit, and test workflows without Codex dependence.
 - **`CHATGPT_GITHUB`**: **`VERIFIED`** — Directly operational for repository inspection, code review, commits, and PR actions.
 - **`CHATGPT_WINDOWS_REMOTE`**: **`VERIFIED`** — Remote Desktop Commander v0.3.1 ONLINE. Recommended owner action: change ChatGPT plugin permissions to "Allow read actions" or "Always ask".
 - **`CHATGPT_SKILLS`**: **`SOURCE_GUIDED`** — Pinned, reviewed Skills available via GitHub source without requiring DWB runtime invocation.
 - **`DWB_LOCAL`**: **`VERIFIED`** — Installed and doctor-validated under `ChatHandPilot`. Main-account DWB confirmed **ABSENT** (no reinstallation required).
-- **`DWB_HOSTED`**: **`BLOCKED / OPTIONAL`** — Full Custom MCP write/action tools restricted by OpenAI to Business/Enterprise/Edu. Cloud Tunnel remains **OFF**.
+- **`DWB_HOSTED`**: **`BLOCKED / OPTIONAL`** — Full Custom MCP write/action tools restricted by OpenAI to Business/Enterprise/Edu. Cloud Tunnel remains **OFF**. *(Superseded by V4: this account does offer custom MCP + Tunnel; see `CHATGPT_ELIGIBILITY` above.)*
 - **`CHATGPT_HOST_E2E`**: **`PENDING_OWNER_SMOKE_TEST`** — Single reversible smoke test ready for owner execution from ordinary ChatGPT Chat.
 - **`PR_STATUS`**: **`READY_FOR_OWNER_MERGE_REVIEW`** — PR #2 ready for final merge review.
 

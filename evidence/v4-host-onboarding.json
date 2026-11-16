@@ -1,0 +1,85 @@
+{
+  "version": "v4",
+  "observedUtc": "2026-11-16T00:00:00Z",
+  "stage": "host-onboarding-preflight",
+  "note": "Timestamps normalized to the session date; no secret values are stored in this file.",
+  "reusedInfrastructure": {
+    "existingTunnel": {
+      "name": "Chat_Hand",
+      "idMasked": "tunnel_6ae24...1f4d",
+      "idStoredLocallyAt": "%LOCALAPPDATA%\\ChatHandTunnel\\tunnel-id.txt",
+      "newTunnelCreated": false,
+      "visibleInChatGPTWorkspaceTunnelPicker": true,
+      "platformOrganization": "Mew"
+    },
+    "dwbInstallation": {
+      "profile": "ChatHandPilot",
+      "version": "0.1.0-beta.16",
+      "managedTunnelClient": "0.0.11",
+      "managedWorker": "0.2.50",
+      "reachableFromCurrentIdentity": false,
+      "reason": "Windows ACL denies C:\\Users\\ChatHandPilot\\AppData\\Local\\ChatHand\\DWB-beta16 to Mew\\MewMew",
+      "modifiedByThisRun": false
+    }
+  },
+  "chatgptAccountEligibility": {
+    "method": "observed live UI in the signed-in browser session",
+    "pluginsPageLoads": true,
+    "addMenuItems": ["Create plugin", "Upload plugin archive", "Add custom MCP server"],
+    "customMcpDialogOpens": true,
+    "connectionModesOffered": ["Server URL", "Tunnel"],
+    "tunnelPickerListsExistingTunnel": "Chat_Hand",
+    "writeToolsPlanGateObserved": false,
+    "previousClaim": "HOST_ENTITLEMENT_BLOCKED (Business/Enterprise/Edu only)",
+    "previousClaimStatus": "CONTRADICTED_BY_CURRENT_EVIDENCE",
+    "officialDocsChecked": [
+      "https://developers.openai.com/api/docs/guides/custom-mcp-server",
+      "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels"
+    ],
+    "officialDocsStatement": "ChatGPT supports both read and write tools from a custom MCP server; write actions require confirmation and readOnlyHint is respected; workspace permissions and Lockdown still apply."
+  },
+  "tunnelClient": {
+    "version": "0.0.21",
+    "source": "https://github.com/openai/tunnel-client/releases/tag/v0.0.21",
+    "windowsArchiveSha256": "2faf80ae62b58485fcef534cd3f78cd8b82e71cb04d14c2a5c73dbb4eb6c575a",
+    "archiveHashVerified": true,
+    "installedAt": "%LOCALAPPDATA%\\ChatHandTunnel\\tunnel-client.exe",
+    "installDirAcl": "Mew\\MewMew FullControl (inheritance disabled), SYSTEM FullControl",
+    "profile": {
+      "name": "eims-local",
+      "path": "%LOCALAPPDATA%\\ChatHandTunnel\\profile\\eims-local.yaml",
+      "tunnelIdSource": "existing Chat_Hand tunnel, stored in local file",
+      "apiKeyReference": "env:CONTROL_PLANE_API_KEY",
+      "apiKeyStoredInProfile": false,
+      "mcpCommand": "node <repo>/gateway/control-plane.mjs",
+      "windowsPathNote": "backslash paths in --mcp-command are mangled by the CLI argument splitter; forward slashes are required"
+    },
+    "doctor": {
+      "config_source": "PASS",
+      "profile_load": "PASS",
+      "tunnel_id": "PASS",
+      "control_plane_api_key": "PASS (env reference resolves from local key file)",
+      "urls_and_links": "PASS",
+      "mcp_target": "PASS",
+      "mcp_command_executable": "PASS",
+      "health_listener": "PASS (ephemeral loopback; fixed 8080 was occupied)",
+      "result": "ok"
+    }
+  },
+  "gates": {
+    "codeAndPolicy": "PASS",
+    "localControlPlane": "PASS",
+    "realEimsReadOnly": "PASS",
+    "tunnelClientIntegration": "PASS",
+    "runtimeApiKey": "PASS",
+    "daemonRun": "PASS",
+    "chatgptPluginCreated": "PASS",
+    "chatgptToolDiscovery": "PASS",
+    "chatgptEndToEnd": "PASS"
+  },
+  "evidenceFiles": [
+    "evidence/v4-control-plane-acceptance.json",
+    "evidence/v4-eims-readonly-smoke.json",
+    "evidence/v4-chatgpt-e2e.json"
+  ]
+}

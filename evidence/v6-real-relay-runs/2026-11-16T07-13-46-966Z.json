@@ -1,0 +1,84 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T07:13:46.966Z",
+  "stage": "real-read-only-agent-relay-smoke",
+  "scope": "local relay + real agent (claude_code); ChatGPT delivery NOT tested here",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
+    "session": "v1/smoke-relay-7d61bf48",
+    "agent": "claude_code"
+  },
+  "summary": {
+    "total": 7,
+    "passed": 7,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "real.agent_registry",
+      "status": "PASS",
+      "detail": {
+        "version": "2.1.323 (Claude Code)"
+      }
+    },
+    {
+      "name": "real.approved_read_only_job",
+      "status": "PASS",
+      "detail": {
+        "jobId": "6ca8a577-d06c-431b-aaae-7001acc28e9e",
+        "sessionId": "v1/smoke-relay-7d61bf48"
+      }
+    },
+    {
+      "name": "real.bounded_wait_returns_result",
+      "status": "PASS",
+      "detail": {
+        "status": "still_running",
+        "jobStatus": "running",
+        "elapsedNote": "still running after the bounded wait"
+      }
+    },
+    {
+      "name": "real.result_retrieved_with_integrity",
+      "status": "PASS",
+      "detail": {
+        "jobStatus": "completed",
+        "exitCode": 0,
+        "artifactBytes": 231,
+        "sha256": "1cdff4174ec6eb7e1d8f9731b456599579160acd152e3806f1c1880c2426d46f",
+        "stderrPreview": ""
+      }
+    },
+    {
+      "name": "real.agent_completed_successfully",
+      "status": "PASS",
+      "detail": {
+        "preview": "1. Current branch: `integration/eims-consolidated`\n2. `git status --porcelain` shows 57 modified tracked files. I counted lines with an `M` in either status column, and that count leaves out untracked"
+      }
+    },
+    {
+      "name": "real.acknowledged",
+      "status": "PASS",
+      "detail": {
+        "lifecycle": "acknowledged"
+      }
+    },
+    {
+      "name": "real.worktree_unchanged",
+      "status": "PASS",
+      "detail": {
+        "branch": "integration/eims-consolidated",
+        "head": "85493b2131d3e353453072559a5dfc301d75dd06",
+        "entries": 126,
+        "modified": 57,
+        "untracked": 69
+      }
+    }
+  ],
+  "limitations": [
+    "ChatGPT cannot be driven from this script: unsolicited message injection is not a supported platform capability.",
+    "The scheduled-follow-up path must be verified in the owner account before it is claimed."
+  ]
+}

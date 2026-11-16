@@ -1,3 +1,7 @@
+// SUPERSEDED PROTOTYPE - retained for history and its unit tests only.
+// Production enforcement lives in gateway/control-plane.mjs, which validates
+// canonical paths, blocks reparse-point escapes, removes process/config tools,
+// and requires single-use local approval for writes.
 // EXPERIMENTAL PROTOTYPE ONLY - DO NOT DEPLOY TO PRODUCTION OR EXPOSE TO INTERNET
 // This gateway prototype was created for offline evaluation of tool filtering concepts.
 // It is NOT installed in the active MCP transport path. Path validation is synthetic and

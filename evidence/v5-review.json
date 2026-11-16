@@ -1,0 +1,55 @@
+{
+  "version": "v5",
+  "observedUtc": "2026-11-16T04:10:00Z",
+  "stage": "independent-read-only-review",
+  "reviewer": "Claude Code 2.1.323 (read-only, plan/allowed Read/Glob/Grep)",
+  "writer": "OpenCode (implementation)",
+  "rounds": [
+    {
+      "round": 1,
+      "findings": [
+        "Approver could not see the agent prompt.",
+        "Scope snapshot skipped .git and denied paths.",
+        "Evidence merged into closed incidents."
+      ],
+      "outcome": "fixed"
+    },
+    {
+      "round": 2,
+      "findings": [
+        "Prompt preview truncated before the hash-covered length.",
+        "Sensitive output still served by get_artifact; not scanned for all statuses.",
+        "Snapshot skipped build/dependency dirs and failed open."
+      ],
+      "outcome": "fixed"
+    },
+    {
+      "round": 3,
+      "findings": [
+        "Post-finalize child appends could escape the scan.",
+        "Snapshot readdir/stat errors produced a partial baseline; scope check failed open."
+      ],
+      "outcome": "fixed"
+    },
+    {
+      "round": 4,
+      "verdict": "NO HIGH-SEVERITY FINDINGS",
+      "detail": "Reviewer verified: complete prompt preview; synchronous artifact writes; scan after _finalized and stream destroy; unreadable artifact fails closed; running artifacts refused; snapshot throws on readdir/stat failure; post-job check fails the job; .git/config and hooks covered; closed-incident recurrence and terminal rejection correct."
+    }
+  ],
+  "lowSeverityNotes": [
+    "A recurrence incident that is itself closed and then retried with the same bucket can return IncidentConflict instead of an idempotent closed incident (rare; not high).",
+    "A concurrent later evidence item already bound to a closed incident can cause the new primary evidence in the same recovery call to be dropped (rare race; not high)."
+  ],
+  "evidence": [
+    "evidence/v5-orchestration-acceptance.json (22/22)",
+    "evidence/v4-control-plane-acceptance.json (40 pass, 1 not tested)",
+    "evidence/v5-real-agents.json (Claude Code and OpenCode read-only jobs)",
+    "EIMS test-results/incident-core-20261116.xml (61 pass)",
+    "EIMS test-results/incident-core-regressions-20261116.xml (261 pass, 1 skipped)"
+  ],
+  "notVerifiedByReviewer": [
+    "Reviewer read code only and did not execute tests.",
+    "ChatGPT plugin catalog refresh after the v5 tool surface was not completed in this run; local MCP discovery verified 14 tools."
+  ]
+}

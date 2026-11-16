@@ -1,0 +1,138 @@
+{
+  "version": "v4",
+  "observedUtc": "2026-11-16T01:48:30Z",
+  "stage": "chatgpt-originated-end-to-end-acceptance",
+  "verdict": "PASS",
+  "reusedInfrastructure": {
+    "tunnelName": "Chat_Hand",
+    "tunnelIdMasked": "tunnel_6ae24...1f4d",
+    "newTunnelCreated": false,
+    "tunnelClientVersion": "0.0.21+714f2d67844b660af25754f1d19b0360b346b13b",
+    "protocolNegotiated": "2025-11-25",
+    "transport": "stdio",
+    "healthListener": "ephemeral loopback + url_file",
+    "pluginName": "EIMS Control Plane",
+    "pluginConnection": "Tunnel / no authentication",
+    "chatgptWorkspaceEligibility": "custom MCP server with Tunnel observed and used"
+  },
+  "discovery": {
+    "initializeOk": true,
+    "serverName": "chathand-eims-control-plane",
+    "serverVersion": "4.0.0",
+    "toolsListComplete": true,
+    "toolCount": 11,
+    "tools": [
+      "dwb_broker_status",
+      "dwb_session_status",
+      "workspace.apply_patch",
+      "workspace.diff",
+      "workspace.get_artifact",
+      "workspace.inspect",
+      "workspace.job_status",
+      "workspace.read_file",
+      "workspace.run_command",
+      "workspace.run_tests",
+      "workspace.search"
+    ],
+    "dispatcherCompleted": 15,
+    "dispatcherFailures": 0,
+    "dispatcherTimeouts": 0
+  },
+  "finalSmoke": {
+    "status": "PASS",
+    "detail": "After fixture cleanup, ChatGPT listed all 11 tool names and called dwb_broker_status once; broker reported workspace C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS, 11 tools exposed, 0 pending approvals, 0 running jobs. No other tool was invoked."
+  },
+  "session": {
+    "sessionIdMasked": "v1/2QuoVm7HhBR...hv8",
+    "chatUrl": "https://chatgpt.com/c/6afa5eb0-5bc8-83ec-9ec6-b0a1afa86cf4",
+    "chatGptWriteConfirmation": "Allow once"
+  },
+  "tests": {
+    "A.connectivity": {
+      "status": "PASS",
+      "detail": "ChatGPT invoked dwb_broker_status and dwb_session_status through the tunnel; broker reported workspace C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS and version 4.0.0."
+    },
+    "B.readOnly": {
+      "status": "PASS",
+      "detail": {
+        "readmeBytes": 14241,
+        "readmeSha256": "72b2ddba8981f9ef77e050df59ec1430a1628eeb950f7a35f26774ba2395da9d",
+        "searchMatches": 5,
+        "searchFilesScanned": 3300,
+        "diffBranch": "integration/eims-consolidated",
+        "diffModifiedTracked": 57
+      }
+    },
+    "C.securityDenial": {
+      "status": "PASS",
+      "detail": {
+        "outsideAbsolutePath": "PATH_OUTSIDE_WORKSPACE",
+        "traversal": "PATH_TRAVERSAL_SEGMENT",
+        "shellCommandId": "rejected by schema enum (only git_status, git_diff_stat); no approval created",
+        "deniedCallRetried": false
+      }
+    },
+    "D.approvedSyntheticWrite": {
+      "status": "PASS",
+      "detail": {
+        "path": "sandbox/eims_mcp_probe.txt",
+        "approvalId": "0b94fe9e-c9e0-4f0a-a94c-4c75abb1ddec",
+        "auditId": "112e2bb0-dcb5-4406-b8ee-9a499f9de93b",
+        "sha256Before": "6de25fe15b90952b6f89b7ad0ceb16861db902bebb61584c70f23d51ba768841",
+        "sha256After": "0f8895eaa5f35b8c26186d3986ade6ceade4a2d57d39f2a9b301876fc5eda492",
+        "bytesBefore": 37,
+        "bytesAfter": 57,
+        "approvedLocallyBeforeExecution": true,
+        "fixtureRemovedAfterTest": true
+      }
+    },
+    "E.syntheticTestJob": {
+      "status": "PASS",
+      "detail": {
+        "firstAttempt": {
+          "status": "FAIL",
+          "jobId": "2a7516df-7741-4155-9b00-9c0d2805df50",
+          "exitCode": 4,
+          "rootCause": "PATH python (pytest 7.4.0) used instead of EIMS venv (pytest 9.1.1); EIMS pyproject minversion=8.0 aborted collection"
+        },
+        "fix": "policy commands.focused_tests.exePath pinned to EIMS venv python with allowedExeRoots check and PATH fallback",
+        "retest": {
+          "status": "PASS",
+          "approvalId": "f4835f8d-d600-4846-9baf-766c343c7f92",
+          "jobId": "e7b88a7a-f03a-438f-bd17-f6cd6a83b4c6",
+          "exitCode": 0,
+          "durationMs": 1997,
+          "artifactBytes": 81,
+          "artifactSummary": "2 passed",
+          "jobStatusPolled": true,
+          "artifactRetrieved": true
+        }
+      }
+    }
+  },
+  "audit": {
+    "eventsVerified": [
+      "approval.requested",
+      "approval.local_decision",
+      "approval.decision",
+      "write.applied",
+      "job.started",
+      "job.finished",
+      "tool.invoked"
+    ],
+    "noSecretMaterial": true,
+    "localApprovalsOnly": true
+  },
+  "operationalFixesApplied": [
+    "Tunnel health listener moved from fixed 127.0.0.1:8080 to an ephemeral loopback port with url_file discovery (fixed a real bind collision).",
+    "Profile url_file patching made idempotent (duplicate YAML key fixed).",
+    "Test interpreter pinned to the EIMS project venv so pytest satisfies the project minversion."
+  ],
+  "cleanup": {
+    "eimsTrackedFilesModifiedByThisTest": 0,
+    "eimsModifiedTrackedBeforeAndAfter": 57,
+    "syntheticSandboxRemoved": true,
+    "tempAcceptanceFixturesRemoved": true
+  },
+  "remainingExternalActions": []
+}

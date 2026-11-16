@@ -1,0 +1,95 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T08:35:38.178Z",
+  "stage": "writer-mode-smoke",
+  "agent": "claude_code",
+  "note": "OpenCode writer smoke was BLOCKED by provider credits; this run used the strongest supported alternative (Claude Code writer mode) through the same approval-gated path.",
+  "request": {
+    "approvalId": "ff2b5518-5c28-4ad6-b022-e515ac0722e8",
+    "agent": "claude_code",
+    "role": "writer",
+    "scope": [
+      "sandbox/relay-writer-smoke"
+    ],
+    "cwd": "sandbox/relay-writer-smoke",
+    "approvalOperation": "agent_run",
+    "approvalTarget": "eims:claude_code:sandbox/relay-writer-smoke",
+    "approvalSummary": "claude_code (writer) in eims@sandbox/relay-writer-smoke scope=sandbox/relay-writer-smoke",
+    "promptInPreview": true,
+    "expiresAt": "2026-11-16T08:40:18.156Z",
+    "approveCommand": "$env:CHATHAND_STATE_DIR='C:\\Users\\MewMew\\AppData\\Local\\Temp\\chathand-writer-smoke'; node \"C:\\Users\\MewMew\\Desktop\\Co-op\\Chat_HAND\\gateway\\approve.mjs\" ff2b5518-5c28-4ad6-b022-e515ac0722e8 --approve",
+    "note": "No agent runs until this approval is granted locally."
+  },
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
+    "session": "v1/writer-smoke-b39a430f"
+  },
+  "summary": {
+    "total": 10,
+    "passed": 2,
+    "failed": 8
+  },
+  "job": {
+    "jobId": null,
+    "approvalId": "ff2b5518-5c28-4ad6-b022-e515ac0722e8"
+  },
+  "checks": [
+    {
+      "name": "writer.starts_only_after_approval",
+      "status": "FAIL",
+      "detail": "{\n  \"status\": \"denied\",\n  \"code\": \"APPROVAL_NOT_APPROVED:pending\",\n  \"detail\": \"approval\"\n}\n\ntrue !== false\n"
+    },
+    {
+      "name": "writer.scope_and_role_recorded",
+      "status": "FAIL",
+      "detail": "The expression evaluated to a falsy value:\n\n  assert.ok(jobId)\n"
+    },
+    {
+      "name": "writer.lock_acquired",
+      "status": "FAIL",
+      "detail": "writer lock must exist while the job runs"
+    },
+    {
+      "name": "writer.bounded_wait_and_completion",
+      "status": "FAIL",
+      "detail": "The expression evaluated to a falsy value:\n\n  assert.ok(jobId)\n"
+    },
+    {
+      "name": "writer.probe_file_exact_content",
+      "status": "FAIL",
+      "detail": "probe.txt must exist\n\nfalse !== true\n"
+    },
+    {
+      "name": "writer.artifact_split_and_hashes",
+      "status": "FAIL",
+      "detail": "The expression evaluated to a falsy value:\n\n  assert.ok(jobId)\n"
+    },
+    {
+      "name": "writer.result_retrieved_exactly",
+      "status": "FAIL",
+      "detail": "{\n  \"status\": \"denied\",\n  \"code\": \"JOB_NOT_FOUND\",\n  \"detail\": null\n}\n\ntrue !== false\n"
+    },
+    {
+      "name": "writer.ack_recorded",
+      "status": "FAIL",
+      "detail": "{\n  \"status\": \"denied\",\n  \"code\": \"JOB_NOT_FOUND\",\n  \"detail\": null\n}\n\ntrue !== false\n"
+    },
+    {
+      "name": "writer.lock_released",
+      "status": "PASS",
+      "detail": "no writer lock remains"
+    },
+    {
+      "name": "writer.no_out_of_scope_change",
+      "status": "PASS",
+      "detail": {
+        "added": [],
+        "removed": [],
+        "head": "85493b2131d3e353453072559a5dfc301d75dd06",
+        "branch": "integration/eims-consolidated"
+      }
+    }
+  ]
+}

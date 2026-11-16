@@ -1,0 +1,334 @@
+{
+  "version": "v4",
+  "observedUtc": "2026-11-16T08:48:35.853Z",
+  "stage": "local-control-plane-acceptance",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "workspaceFixture": "<temp>/workspace (synthetic; git baseline)",
+    "stateFixture": "<temp>/state",
+    "realEimsTouched": false
+  },
+  "server": {
+    "name": "chathand-control-plane",
+    "version": "5.0.0"
+  },
+  "summary": {
+    "total": 41,
+    "passed": 40,
+    "failed": 0,
+    "skipped": 1
+  },
+  "checks": [
+    {
+      "name": "protocol.initialize",
+      "status": "PASS",
+      "detail": {
+        "name": "chathand-control-plane",
+        "version": "6.0.0"
+      }
+    },
+    {
+      "name": "surface.exact_allowlist",
+      "status": "PASS",
+      "detail": {
+        "count": 18
+      }
+    },
+    {
+      "name": "surface.no_process_or_config_tools",
+      "status": "PASS",
+      "detail": {
+        "checked": [
+          "start_process",
+          "interact_with_process",
+          "kill_process",
+          "force_terminate",
+          "set_config_value",
+          "execute_code",
+          "write_file",
+          "read_file"
+        ]
+      }
+    },
+    {
+      "name": "surface.no_operational_tools",
+      "status": "PASS",
+      "detail": {
+        "checked": [
+          "postgres",
+          "psql",
+          "redis",
+          "minio",
+          "s3_",
+          "shell",
+          "powershell",
+          "cmd_",
+          "exec",
+          "desktop_commander",
+          "start_process",
+          "set_config",
+          "fetch_url",
+          "http_request"
+        ]
+      }
+    },
+    {
+      "name": "surface.read_only_annotations",
+      "status": "PASS",
+      "detail": {
+        "readOnlyCount": 12,
+        "writeCount": 6
+      }
+    },
+    {
+      "name": "read.broker_status",
+      "status": "PASS",
+      "detail": {
+        "approvalsPending": 0,
+        "tunnel": {
+          "healthFilePresent": true,
+          "ready": false,
+          "stale": true,
+          "agentTunnelIdEnvPresent": false,
+          "checkedAt": "2026-11-16T08:48:32.620Z",
+          "healthFileAgeSeconds": 30,
+          "error": "HEALTH_UNREACHABLE"
+        }
+      }
+    },
+    {
+      "name": "read.session_status",
+      "status": "PASS",
+      "detail": {
+        "approvalTtlSeconds": 300
+      }
+    },
+    {
+      "name": "read.inspect_workspace",
+      "status": "PASS",
+      "detail": {
+        "count": 6
+      }
+    },
+    {
+      "name": "read.read_file_with_hash",
+      "status": "PASS",
+      "detail": {
+        "bytes": 32
+      }
+    },
+    {
+      "name": "read.search",
+      "status": "PASS",
+      "detail": {
+        "path": "src/app.py",
+        "line": 2,
+        "preview": "return a + b"
+      }
+    },
+    {
+      "name": "read.diff_git_status",
+      "status": "PASS",
+      "detail": {
+        "statusText": "## master"
+      }
+    },
+    {
+      "name": "deny.outside_absolute_path",
+      "status": "PASS",
+      "detail": "PATH_OUTSIDE_WORKSPACE"
+    },
+    {
+      "name": "deny.traversal",
+      "status": "PASS",
+      "detail": "PATH_TRAVERSAL_SEGMENT"
+    },
+    {
+      "name": "deny.unc_share",
+      "status": "PASS",
+      "detail": "PATH_UNC_DENIED"
+    },
+    {
+      "name": "deny.device_namespace",
+      "status": "PASS",
+      "detail": "PATH_DEVICE_NAMESPACE"
+    },
+    {
+      "name": "deny.alternate_data_stream",
+      "status": "PASS",
+      "detail": "PATH_ALT_DATA_STREAM"
+    },
+    {
+      "name": "deny.secret_file_policy",
+      "status": "PASS",
+      "detail": "PATH_DENIED_BY_POLICY"
+    },
+    {
+      "name": "deny.root_level_operational_dirs",
+      "status": "PASS",
+      "detail": [
+        "secrets/token.txt",
+        "production/records.csv",
+        "pgdata/base.bin",
+        "id_rsa",
+        ".git/config"
+      ]
+    },
+    {
+      "name": "deny.glob_matches_root_and_nested",
+      "status": "PASS",
+      "detail": "root and nested cases covered"
+    },
+    {
+      "name": "deny.write_to_git_internals",
+      "status": "PASS",
+      "detail": "no approval request, no write"
+    },
+    {
+      "name": "search.excludes_denied_content",
+      "status": "PASS",
+      "detail": {
+        "matches": 0
+      }
+    },
+    {
+      "name": "deny.junction_escape",
+      "status": "PASS",
+      "detail": "junction created inside workspace, escape denied"
+    },
+    {
+      "name": "deny.symlink_file_escape",
+      "status": "NOT TESTED",
+      "detail": "creating a file symlink requires SeCreateSymbolicLinkPrivilege on this host"
+    },
+    {
+      "name": "deny.unknown_tool_call",
+      "status": "PASS",
+      "detail": "Tool not allowed: start_process"
+    },
+    {
+      "name": "write.unapproved_has_no_effect",
+      "status": "PASS",
+      "detail": {
+        "approvalId": "17452036-bb7a-4284-9d62-370b23f84e13",
+        "localAction": "node \"C:\\Users\\MewMew\\Desktop\\Co-op\\Chat_HAND\\gateway\\approve.mjs\" 17452036-bb7a-4284-9d62-370b23f84e13 --approve"
+      }
+    },
+    {
+      "name": "write.forged_approval_denied",
+      "status": "PASS",
+      "detail": "unknown approval id rejected"
+    },
+    {
+      "name": "write.local_approval_then_apply_once",
+      "status": "PASS",
+      "detail": {
+        "approvalId": "25260cab-d6b3-42cc-9257-2456def698db",
+        "replayCode": "PATCH_PRECONDITION_FAILED",
+        "auditId": "c90fa4db-cd1b-49cc-acce-059bfe8ac4c7"
+      }
+    },
+    {
+      "name": "write.payload_mismatch_denied",
+      "status": "PASS",
+      "detail": "approval bound to exact payload hash"
+    },
+    {
+      "name": "write.precondition_mismatch_denied",
+      "status": "PASS",
+      "detail": "stale sha256 rejected before approval"
+    },
+    {
+      "name": "exec.shell_command_denied",
+      "status": "PASS",
+      "detail": "no shell, no extra args"
+    },
+    {
+      "name": "exec.focused_tests_not_exposed_as_command",
+      "status": "PASS",
+      "detail": "tests are reachable only through the approved run_tests tool"
+    },
+    {
+      "name": "exec.test_path_outside_roots_denied",
+      "status": "PASS",
+      "detail": "only tests/ or sandbox/"
+    },
+    {
+      "name": "exec.keyword_injection_denied",
+      "status": "PASS",
+      "detail": "pytest -k expression validated"
+    },
+    {
+      "name": "exec.unapproved_tests_start_nothing",
+      "status": "PASS",
+      "detail": {
+        "approvalId": "4783f24c-a9f6-4dbd-bbc2-5ff9cb2bd794"
+      }
+    },
+    {
+      "name": "job.approved_pytest_run_with_artifact",
+      "status": "PASS",
+      "detail": {
+        "jobId": "9fba60df-e861-420f-b156-4bbf440488c4",
+        "status": "passed",
+        "durationMs": 1336,
+        "artifactBytes": 100
+      }
+    },
+    {
+      "name": "approval.expiry_enforced",
+      "status": "PASS",
+      "detail": "ttl enforced"
+    },
+    {
+      "name": "approval.single_use_race",
+      "status": "PASS",
+      "detail": "atomic lock file"
+    },
+    {
+      "name": "audit.events_complete",
+      "status": "PASS",
+      "detail": {
+        "records": 30,
+        "events": [
+          "approval.decision",
+          "approval.local_decision",
+          "approval.requested",
+          "job.finished",
+          "job.started",
+          "monitor.log",
+          "server.started",
+          "tool.denied",
+          "tool.invoked",
+          "write.applied"
+        ]
+      }
+    },
+    {
+      "name": "audit.records_identify_operation_and_result",
+      "status": "PASS",
+      "detail": {
+        "writeAuditId": "c90fa4db-cd1b-49cc-acce-059bfe8ac4c7",
+        "jobAuditId": "0f470470-8981-465c-a031-c3ee051a71fd"
+      }
+    },
+    {
+      "name": "audit.no_secret_material",
+      "status": "PASS",
+      "detail": {
+        "bytes": 9011
+      }
+    },
+    {
+      "name": "audit.denials_are_recorded",
+      "status": "PASS",
+      "detail": "unknown-tool denial audited"
+    }
+  ],
+  "notes": [
+    "workspace git baseline committed for workspace.diff evidence",
+    "file symlink not created (EPERM); junction coverage retained"
+  ],
+  "stderrSample": ""
+}

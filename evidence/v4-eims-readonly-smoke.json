@@ -1,0 +1,107 @@
+{
+  "version": "v4",
+  "observedUtc": "2026-11-15T19:25:23.077Z",
+  "stage": "real-eims-read-only-smoke",
+  "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1"
+  },
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "protocol.initialize",
+      "status": "PASS",
+      "detail": {
+        "protocolVersion": "2025-06-18"
+      }
+    },
+    {
+      "name": "eims.broker_status",
+      "status": "PASS",
+      "detail": {
+        "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS"
+      }
+    },
+    {
+      "name": "eims.inspect_root",
+      "status": "PASS",
+      "detail": {
+        "entries": 55,
+        "sample": [
+          ".cursor",
+          ".env.example",
+          ".gitattributes",
+          ".github",
+          ".gitignore",
+          ".kilo",
+          ".omc",
+          "01_EIMS_MASTER_PLAN.md"
+        ]
+      }
+    },
+    {
+      "name": "eims.read_readme",
+      "status": "PASS",
+      "detail": {
+        "bytes": 14241,
+        "sha256": "72b2ddba8981f9ef77e050df59ec1430a1628eeb950f7a35f26774ba2395da9d",
+        "firstLine": "# Enterprise Infrastructure Management System (EIMS)\r"
+      }
+    },
+    {
+      "name": "eims.read_agents_md",
+      "status": "PASS",
+      "detail": {
+        "bytes": 3200,
+        "sha256": "b7201bae8686a54b326caef4773739dc903ad901c27fa6fc97f74154d245b37f"
+      }
+    },
+    {
+      "name": "eims.search",
+      "status": "PASS",
+      "detail": {
+        "matches": 10,
+        "searchedFiles": 3298
+      }
+    },
+    {
+      "name": "eims.diff_readonly",
+      "status": "PASS",
+      "detail": {
+        "statusExitCode": 0,
+        "head": "85493b2131d3e353453072559a5dfc301d75dd06"
+      }
+    },
+    {
+      "name": "eims.deny_outside_c_drive",
+      "status": "PASS",
+      "detail": "PATH_OUTSIDE_WORKSPACE"
+    },
+    {
+      "name": "eims.deny_secret_env",
+      "status": "PASS",
+      "detail": "PATH_DENIED_BY_POLICY"
+    },
+    {
+      "name": "eims.untouched_by_smoke",
+      "status": "PASS",
+      "detail": {
+        "before": {
+          "head": "85493b2131d3e353453072559a5dfc301d75dd06",
+          "statusSha256": "4dd49dad4555be63665efd73acac1c03c97c37729a303c006db4342f00a43594",
+          "changedEntries": 118
+        },
+        "after": {
+          "head": "85493b2131d3e353453072559a5dfc301d75dd06",
+          "statusSha256": "4dd49dad4555be63665efd73acac1c03c97c37729a303c006db4342f00a43594",
+          "changedEntries": 118
+        }
+      }
+    }
+  ]
+}

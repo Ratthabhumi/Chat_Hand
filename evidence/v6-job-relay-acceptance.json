@@ -1,0 +1,203 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T08:47:38.766Z",
+  "stage": "auto-job-relay-acceptance",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "syntheticAgent": true
+  },
+  "summary": {
+    "total": 25,
+    "passed": 25,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "relay.surface_has_result_tools",
+      "status": "PASS",
+      "detail": {
+        "count": 18
+      }
+    },
+    {
+      "name": "relay.wait_returns_terminal_result",
+      "status": "PASS",
+      "detail": {
+        "status": "completed",
+        "sha": "ed1437b81ce9"
+      }
+    },
+    {
+      "name": "relay.wait_is_bounded",
+      "status": "PASS",
+      "detail": {
+        "elapsedMs": 2107,
+        "status": "still_running"
+      }
+    },
+    {
+      "name": "relay.stdout_stderr_separate",
+      "status": "PASS",
+      "detail": {
+        "stdoutSha": "bee7ce32d4eb",
+        "stderrSha": "ccc2a27444d3"
+      }
+    },
+    {
+      "name": "relay.chunks_match_full_hash",
+      "status": "PASS",
+      "detail": {
+        "totalBytes": 20400,
+        "chunks": 5
+      }
+    },
+    {
+      "name": "relay.retrieval_is_recorded",
+      "status": "PASS",
+      "detail": {
+        "attempts": 2
+      }
+    },
+    {
+      "name": "relay.ack_is_idempotent",
+      "status": "PASS",
+      "detail": {
+        "acknowledgedAt": "2026-11-16T08:47:07.921Z"
+      }
+    },
+    {
+      "name": "relay.session_scope_denied",
+      "status": "PASS",
+      "detail": "SESSION_SCOPE_DENIED"
+    },
+    {
+      "name": "relay.cross_session_requires_local_approval",
+      "status": "PASS",
+      "detail": "approved once"
+    },
+    {
+      "name": "relay.agent_crash_failed",
+      "status": "PASS",
+      "detail": {
+        "status": "failed",
+        "exitCode": 3
+      }
+    },
+    {
+      "name": "relay.sensitive_output_withheld",
+      "status": "PASS",
+      "detail": {
+        "status": "failed"
+      }
+    },
+    {
+      "name": "relay.audit_has_no_secret",
+      "status": "PASS",
+      "detail": {
+        "records": 65
+      }
+    },
+    {
+      "name": "relay.mcp_restart_survives",
+      "status": "PASS",
+      "detail": {
+        "runnerPid": 48800,
+        "statusAfterRestart": "completed"
+      }
+    },
+    {
+      "name": "relay.duplicate_completion_idempotent",
+      "status": "PASS",
+      "detail": {
+        "resultId": "c6397476",
+        "finishEvents": 1
+      }
+    },
+    {
+      "name": "relay.runner_crash_interrupted",
+      "status": "PASS",
+      "detail": {
+        "status": "interrupted",
+        "error": "RUNNER_LOST"
+      }
+    },
+    {
+      "name": "relay.missing_exit_interrupted",
+      "status": "PASS",
+      "detail": {
+        "status": "interrupted",
+        "hasResult": true
+      }
+    },
+    {
+      "name": "relay.sensitive_anthropic_key_withheld",
+      "status": "PASS",
+      "detail": {
+        "status": "failed"
+      }
+    },
+    {
+      "name": "relay.detector_covers_pattern_families",
+      "status": "PASS",
+      "detail": {
+        "families": 11
+      }
+    },
+    {
+      "name": "relay.forged_exit_ignored",
+      "status": "PASS",
+      "detail": {
+        "statusAfterForge": "running",
+        "settled": "cancelled"
+      }
+    },
+    {
+      "name": "relay.detector_ignores_kebab_words",
+      "status": "PASS",
+      "detail": "no false positive on ordinary kebab-case words"
+    },
+    {
+      "name": "relay.token_not_on_disk",
+      "status": "PASS",
+      "detail": "raw token exists only in the runner stdin spec"
+    },
+    {
+      "name": "relay.interrupted_sensitive_withheld",
+      "status": "PASS",
+      "detail": {
+        "status": "interrupted",
+        "withheld": true
+      }
+    },
+    {
+      "name": "relay.late_exit_reconciles_interruption",
+      "status": "PASS",
+      "detail": {
+        "status": "completed",
+        "reconciledAt": "2026-11-16T08:47:37.624Z"
+      }
+    },
+    {
+      "name": "relay.broker_reports_monitor",
+      "status": "PASS",
+      "detail": {
+        "monitor": {
+          "ticks": 97,
+          "finalized": 3,
+          "interrupted": 4,
+          "inFlight": 0,
+          "running": true
+        },
+        "waitMaxMs": 40000
+      }
+    },
+    {
+      "name": "relay.no_duplicate_result_files",
+      "status": "PASS",
+      "detail": {
+        "resultFiles": 13
+      }
+    }
+  ]
+}

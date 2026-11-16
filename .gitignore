@@ -9,3 +9,9 @@ private/
 local-evidence/
 sandbox/test-output/*
 !sandbox/test-output/.gitkeep
+
+# Chat_Hand control plane / tunnel local state — never commit
+.chathand/
+tunnel-client.exe
+control-plane-api-key.txt
+tunnel-id.txt

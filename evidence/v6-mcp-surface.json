@@ -1,0 +1,98 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T08:33:45.004Z",
+  "stage": "mcp-surface-verification",
+  "note": "Local server surface only. A ChatGPT host catalog refresh is a user-side action and is NOT proven here.",
+  "summary": {
+    "total": 4,
+    "passed": 4,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "surface.exact_tool_names",
+      "status": "PASS",
+      "detail": {
+        "count": 18,
+        "tools": [
+          "agent.cancel",
+          "agent.list",
+          "agent.run",
+          "dwb_broker_status",
+          "dwb_session_status",
+          "jobs.ack_result",
+          "jobs.get_result",
+          "jobs.list",
+          "jobs.wait",
+          "workspace.apply_patch",
+          "workspace.diff",
+          "workspace.get_artifact",
+          "workspace.inspect",
+          "workspace.job_status",
+          "workspace.read_file",
+          "workspace.run_command",
+          "workspace.run_tests",
+          "workspace.search"
+        ]
+      }
+    },
+    {
+      "name": "surface.job_tools_callable",
+      "status": "PASS",
+      "detail": {
+        "jobsListCount": 0,
+        "notFoundCodes": [
+          "jobs.wait",
+          "jobs.get_result",
+          "jobs.ack_result"
+        ]
+      }
+    },
+    {
+      "name": "surface.agent_registry",
+      "status": "PASS",
+      "detail": {
+        "opencode": {
+          "available": true,
+          "reason": null,
+          "version": "opencode v2.3.0"
+        },
+        "claude_code": {
+          "available": true,
+          "reason": null,
+          "version": "2.1.323 (Claude Code)"
+        },
+        "codex": {
+          "available": false,
+          "reason": "Codex CLI is not on PATH and the Windows app is not a verified headless CLI"
+        }
+      }
+    },
+    {
+      "name": "surface.server_version",
+      "status": "PASS",
+      "detail": {
+        "server": {
+          "name": "chathand-control-plane",
+          "version": "6.0.0"
+        },
+        "policyVersion": 5,
+        "exposedTools": 18,
+        "relay": {
+          "instanceId": "31ee2c05-bfac-4527-aa8f-acc2e3aa7707",
+          "waitDefaultMs": 30000,
+          "waitMaxMs": 40000,
+          "heartbeatStaleMs": 30000,
+          "monitor": {
+            "ticks": 1,
+            "finalized": 0,
+            "interrupted": 0,
+            "inFlight": 0,
+            "running": true
+          },
+          "delivery": "on-demand (jobs.wait / jobs.get_result); no unsolicited ChatGPT message injection"
+        }
+      }
+    }
+  ]
+}

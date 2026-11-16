@@ -1,0 +1,186 @@
+{
+  "version": "v5",
+  "observedUtc": "2026-11-16T08:48:00.566Z",
+  "stage": "agent-orchestration-acceptance",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.14.1",
+    "profiles": [
+      "alpha",
+      "beta",
+      "gamma"
+    ],
+    "syntheticAgent": true
+  },
+  "summary": {
+    "total": 22,
+    "passed": 22,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "surface.agent_tools",
+      "status": "PASS",
+      "detail": {
+        "count": 18
+      }
+    },
+    {
+      "name": "registry.available_and_unavailable",
+      "status": "PASS",
+      "detail": {
+        "stub": "v24.14.1",
+        "codexReason": "test: not installed"
+      }
+    },
+    {
+      "name": "project.read_isolation",
+      "status": "PASS",
+      "detail": "cross-project absolute read denied"
+    },
+    {
+      "name": "agent.unapproved_has_no_job",
+      "status": "PASS",
+      "detail": {
+        "approvalId": "d9bc805e-de01-4b14-85ed-bec2ffb91752"
+      }
+    },
+    {
+      "name": "approval.preview_shows_prompt",
+      "status": "PASS",
+      "detail": "approver sees the exact prompt"
+    },
+    {
+      "name": "agent.approved_read_only_run",
+      "status": "PASS",
+      "detail": {
+        "jobId": "194c9505-5480-4d8f-8205-81b564de447b",
+        "status": "completed"
+      }
+    },
+    {
+      "name": "agent.approval_replay_denied",
+      "status": "PASS",
+      "detail": "APPROVAL_NOT_APPROVED:consumed"
+    },
+    {
+      "name": "agent.payload_mismatch_denied",
+      "status": "PASS",
+      "detail": "approval bound to exact prompt"
+    },
+    {
+      "name": "agent.read_only_write_denied",
+      "status": "PASS",
+      "detail": {
+        "jobId": "49d88071-e002-4515-9e7b-7c80b2039d13",
+        "scopeViolation": [
+          "work/probe.txt"
+        ]
+      }
+    },
+    {
+      "name": "agent.writer_requires_scope",
+      "status": "PASS",
+      "detail": "writer without scope refused before approval"
+    },
+    {
+      "name": "agent.writer_inside_scope_succeeds",
+      "status": "PASS",
+      "detail": {
+        "jobId": "331865cb-6ea4-4982-978c-47359ed1aa6c"
+      }
+    },
+    {
+      "name": "agent.writer_outside_scope_fails",
+      "status": "PASS",
+      "detail": {
+        "jobId": "74db99e7-7fe8-4c9a-b866-c67cd826d46b",
+        "scopeViolation": [
+          "outside-probe.txt"
+        ]
+      }
+    },
+    {
+      "name": "agent.git_config_write_detected",
+      "status": "PASS",
+      "detail": {
+        "jobId": "34837edc-2802-4fc6-951a-3e016e491b4d",
+        "scopeViolation": [
+          ".git/config"
+        ]
+      }
+    },
+    {
+      "name": "agent.sensitive_output_fails_job",
+      "status": "PASS",
+      "detail": {
+        "jobId": "48920b36-c2a9-4378-8e22-a07f1a7933b1",
+        "error": "SENSITIVE_OUTPUT_DETECTED"
+      }
+    },
+    {
+      "name": "agent.single_writer_lock_conflict",
+      "status": "PASS",
+      "detail": {
+        "lockJobId": "9612ce61-8336-4dbc-bc95-65f71a363732",
+        "conflict": "WRITER_LOCK_CONFLICT"
+      }
+    },
+    {
+      "name": "agent.cancelled_job_not_success",
+      "status": "PASS",
+      "detail": "cancelled"
+    },
+    {
+      "name": "agent.timeout_not_success",
+      "status": "PASS",
+      "detail": {
+        "jobId": "60401167-c10c-49c0-9c0d-8fd893d5cb80",
+        "status": "timed_out"
+      }
+    },
+    {
+      "name": "agent.role_not_allowed",
+      "status": "PASS",
+      "detail": "ROLE_NOT_ALLOWED_FOR_PROJECT"
+    },
+    {
+      "name": "agent.unavailable_rejected",
+      "status": "PASS",
+      "detail": "AGENT_NOT_ALLOWED_FOR_PROJECT"
+    },
+    {
+      "name": "agent.cwd_escape_denied",
+      "status": "PASS",
+      "detail": "PATH_TRAVERSAL_SEGMENT"
+    },
+    {
+      "name": "artifact.cross_project_denied",
+      "status": "PASS",
+      "detail": "JOB_NOT_FOUND"
+    },
+    {
+      "name": "audit.agent_events_present",
+      "status": "PASS",
+      "detail": {
+        "events": [
+          "agent.cancel_requested",
+          "agent.finished",
+          "agent.lock_acquired",
+          "agent.lock_conflict",
+          "agent.scope_violation",
+          "agent.sensitive_output",
+          "agent.started",
+          "approval.decision",
+          "approval.local_decision",
+          "approval.requested",
+          "job.finalized",
+          "monitor.log",
+          "server.started",
+          "tool.invoked"
+        ]
+      }
+    }
+  ],
+  "stderrSample": ""
+}

@@ -1,0 +1,44 @@
+{
+  "agents": {
+    "claude_code": {
+      "displayName": "Claude Code",
+      "executable": "C:/Users/MewMew/.local/bin/claude.exe",
+      "versionArgs": ["--version"],
+      "versionPattern": "\\d+\\.\\d+\\.\\d+",
+      "modes": {
+        "read_only": {
+          "args": ["-p", "{prompt}", "--output-format", "text", "--allowedTools", "Read", "Glob", "Grep", "--no-session-persistence"],
+          "maxTimeoutSec": 600
+        },
+        "writer": {
+          "args": ["-p", "{prompt}", "--output-format", "text", "--allowedTools", "Read", "Glob", "Grep", "Write", "Edit", "--no-session-persistence"],
+          "maxTimeoutSec": 900
+        }
+      }
+    },
+    "opencode": {
+      "displayName": "OpenCode",
+      "executable": "C:/Users/MewMew/AppData/Local/Programs/OpenCodeCLI/2.3.0/opencode.exe",
+      "versionArgs": ["--version"],
+      "versionPattern": "\\d+\\.\\d+\\.\\d+",
+      "modes": {
+        "read_only": {
+          "args": ["run", "--agent", "plan", "--format", "default", "{prompt}"],
+          "maxTimeoutSec": 600
+        },
+        "writer": {
+          "args": ["run", "--agent", "build", "--format", "default", "{prompt}"],
+          "maxTimeoutSec": 900
+        }
+      }
+    },
+    "codex": {
+      "displayName": "Codex",
+      "executable": "",
+      "versionArgs": [],
+      "versionPattern": "",
+      "modes": {},
+      "unavailableReason": "Codex CLI is not on PATH and the Windows app is not a verified headless CLI"
+    }
+  }
+}

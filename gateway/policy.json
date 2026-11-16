@@ -1,0 +1,109 @@
+{
+  "version": 5,
+  "description": "Chat_Hand EIMS MCP control plane policy. Workspace-bound, allowlisted, approval-gated, audited.",
+  "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
+  "stateDirName": "ChatHandControlPlane",
+  "approvalTtlSeconds": 300,
+  "relay": {
+    "waitDefaultMs": 30000,
+    "waitMaxMs": 40000,
+    "inlineBytes": 8192,
+    "heartbeatStaleMs": 30000,
+    "monitorIntervalMs": 1000,
+    "queuedGraceMs": 60000,
+    "finalizeLockMs": 90000
+  },
+  "limits": {
+    "maxReadBytes": 262144,
+    "maxSearchResults": 100,
+    "maxSearchFiles": 4000,
+    "maxInspectEntries": 500,
+    "maxArtifactBytes": 524288,
+    "maxJobSeconds": 120,
+    "maxPatchFiles": 20
+  },
+  "allowedExeRoots": [
+    "C:\\Python314",
+    "C:\\Users\\MewMew\\AppData\\Local\\Programs\\Python",
+    "C:\\Program Files\\Git",
+    "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS\\venv"
+  ],
+  "testRoots": [
+    "tests",
+    "sandbox"
+  ],
+  "skipDirectoryNames": [
+    ".git",
+    "node_modules",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    ".mypy_cache"
+  ],
+  "denyFileGlobs": [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "id_rsa*",
+    "id_ed25519*",
+    "credentials*.json",
+    ".git",
+    ".git/**",
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.pfx",
+    "**/*.p12",
+    "**/id_rsa*",
+    "**/id_ed25519*",
+    "**/secrets/**",
+    "**/.aws/**",
+    "**/.ssh/**",
+    "**/*.dpapi",
+    "**/credentials*.json",
+    "**/pgdata/**",
+    "**/minio-data/**",
+    "**/production/**",
+    "**/prod-data/**"
+  ],
+  "allowFileGlobs": [
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    "**/.env.example",
+    "**/.env.sample",
+    "**/.env.template"
+  ],
+  "commands": {
+    "git_status": {
+      "exe": "git",
+      "args": ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "protocol.allow=never", "status", "--porcelain=v1", "--branch", "--untracked-files=normal"],
+      "timeoutMs": 20000,
+      "readOnly": true,
+      "exposed": true
+    },
+    "git_diff_stat": {
+      "exe": "git",
+      "args": ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "protocol.allow=never", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat"],
+      "timeoutMs": 20000,
+      "readOnly": true,
+      "exposed": true
+    },
+    "focused_tests": {
+      "exe": "python",
+      "exePath": "C:/Users/MewMew/Desktop/Co-op/EIMS/venv/Scripts/python.exe",
+      "args": ["-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"],
+      "allowExtraArgs": true,
+      "timeoutMs": 120000,
+      "readOnly": false,
+      "exposed": false
+    }
+  }
+}

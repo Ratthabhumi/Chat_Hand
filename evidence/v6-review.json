@@ -1,0 +1,109 @@
+{
+  "version": "v6",
+  "observedUtc": "2026-11-16T07:05:00Z",
+  "stage": "independent-read-only-review",
+  "reviewer": "Claude Code 2.1.323 (read-only, allowed tools Read/Glob/Grep, --no-session-persistence)",
+  "writer": "OpenCode (implementation)",
+  "scope": "Auto Job Relay: gateway/lib/job-store.mjs, job-monitor.mjs, agent-runner.mjs, control-plane.mjs, policy.json, tests, docs/AUTO_JOB_RELAY.md",
+  "rounds": [
+    {
+      "round": 1,
+      "verdict": "HIGH-SEVERITY FINDINGS PRESENT",
+      "findings": [
+        {
+          "severity": "HIGH",
+          "summary": "interruptAgentJob marked a job interrupted and released the writer lock without proving the process dead; a late valid exit.json could never correct it.",
+          "outcome": "fixed"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "runToken was echoed into exit.json but never verified, so a forged exit could forge completion.",
+          "outcome": "fixed"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "Session guard fell back to a shared 'local-session' when the host omitted session metadata.",
+          "outcome": "fixed"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "Sensitive-output scan missed sk-ant, gh*, AWS, JWT, Bearer and Stripe formats.",
+          "outcome": "fixed"
+        },
+        {
+          "severity": "LOW",
+          "summary": "POSIX killTree used a group kill that could silently fail.",
+          "outcome": "fixed"
+        },
+        {
+          "severity": "LOW",
+          "summary": "Approval temp file name could collide between decide and consume.",
+          "outcome": "fixed"
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "verdict": "HIGH-SEVERITY FINDINGS PRESENT (new defect introduced by the round-1 fix)",
+      "findings": [
+        {
+          "severity": "HIGH",
+          "summary": "The interrupted-job revisit loop kept killing recorded pids forever with no bound and no process-identity proof; a recycled pid could be terminated.",
+          "outcome": "fixed by a 5-minute reconcile window, reconcile-only revisits that never kill, Windows StartTime identity proof, and three deferrals before any kill"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "sk- pattern false-positived on kebab-case words; Stripe keys were not covered.",
+          "outcome": "fixed with \\b anchoring plus a Stripe pattern and a negative test"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "The interrupt path did not set sensitiveOutput, so an interrupted job holding a secret was served unwithheld.",
+          "outcome": "fixed and covered by relay.interrupted_sensitive_withheld"
+        },
+        {
+          "severity": "MEDIUM",
+          "summary": "runner.json leaked the raw run token.",
+          "outcome": "fixed: only the hash is written; the raw token exists only in the runner's stdin spec"
+        },
+        {
+          "severity": "LOW",
+          "summary": "exit_rejected audited once per second.",
+          "outcome": "fixed with a 60 s per-job throttle"
+        },
+        {
+          "severity": "LOW",
+          "summary": "killTree reversed agent/runner order; runner taskkill had no error handler.",
+          "outcome": "fixed"
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "verdict": "NO HIGH-SEVERITY FINDINGS",
+      "detail": "Reviewer confirmed (a)-(f) fixed or partial-below-high, and reported no remaining high-severity defect.",
+      "residualsAddressed": [
+        "The StartTime cache no longer stores a failed probe and now has a 60 s TTL and a size cap.",
+        "The probe timeout was reduced to 2.5 s.",
+        "A Stripe sample was added to the pattern-family test.",
+        "A deterministic reconcile test (relay.late_exit_reconciles_interruption) was added.",
+        "docs/AUTO_JOB_RELAY.md was corrected: token hash, interrupt ordering, deferrals, reconcile window, full pattern list, session caveat."
+      ],
+      "residualsStillOpen": [
+        "The deferral path and the reconcile window bound are documented but not covered by an automated test (hard to make deterministic against a 2 s heartbeat).",
+        "The Windows StartTime probe blocks the monitor tick for up to 2.5 s on the interruption path."
+      ]
+    }
+  ],
+  "notVerifiedByReviewer": [
+    "The reviewer read code and tests only and executed nothing.",
+    "ChatGPT scheduled-follow-up cadence and delivery were not tested; they depend on the owner's account."
+  ],
+  "evidence": [
+    "evidence/v6-job-relay-acceptance.json (25/25)",
+    "evidence/v5-orchestration-acceptance.json (22/22)",
+    "evidence/v4-control-plane-acceptance.json (40 pass, 1 not tested)",
+    "evidence/v6-real-relay-e2e.json (7/7, real Claude Code read-only job, worktree unchanged)",
+    "evidence/v6-real-relay-runs/ (per-run archive, including an OpenCode provider-credit failure)"
+  ]
+}

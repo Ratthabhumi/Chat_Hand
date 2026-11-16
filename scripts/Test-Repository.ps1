@@ -79,6 +79,10 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'Worker lock validation regression failed'}
     & node --test scripts/mcp-filter-gateway.test.mjs
     if ($LASTEXITCODE -ne 0) {throw 'MCP filter gateway regression failed'}
+    & node scripts/test-control-plane.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'MCP control plane acceptance failed'}
+    & node scripts/test-orchestration.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Agent orchestration acceptance failed'}
     & git diff --check
     if ($LASTEXITCODE -ne 0) { throw 'Whitespace validation failed' }
     'PASS: JSON, local document links, local I/O, evaluator self-tests and whitespace.'

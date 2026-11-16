@@ -1,3 +1,31 @@
+# V4 — 2026-11-16: entitlement corrected, control plane implemented
+
+**Hosted plan gate: NOT PRESENT on this account (evidence-based).** The signed-in
+ChatGPT workspace offers *Add custom MCP server* with *Connection: Tunnel*, and
+the tunnel picker lists the existing `Chat_Hand` tunnel. Official documentation
+now states ChatGPT supports read **and** write tools from a custom MCP server,
+with per-call confirmation and `readOnlyHint` support, subject to workspace
+permissions and Lockdown. The V3.6/V3.7 `HOST_ENTITLEMENT_BLOCKED` claim is
+therefore historical and was not reproduced.
+
+**Real remaining defect was the tool surface, not entitlement.** DWB beta.16
+forwarded process/config tools (`GATE_OPEN`). V4 fixes that at the root with
+`gateway/control-plane.mjs`: 11 tools, canonical workspace boundary, secret and
+production denial, no shell, single-use local approval, JSONL audit. Local
+acceptance: 34 PASS / 0 FAIL / 1 NOT TESTED. Real EIMS read-only smoke: 10/10
+PASS with EIMS untouched.
+
+**ChatGPT end-to-end: PASS.** From a live ChatGPT conversation the existing
+`Chat_Hand` tunnel delivered all 11 tools; read, search and git diff worked; the
+outside-path, traversal and shell attempts were denied; one locally approved
+patch applied exactly once; and one locally approved pytest job returned a job
+id, `passed` with exit 0, and an artifact. Evidence:
+[V4 ChatGPT E2E](V4_EXECUTION_REPORT.md) and
+`evidence/v4-chatgpt-e2e.json`.
+
+Verdict: **DWB TOOLING ACCEPTED — READY FOR EIMS ENGINEERING**. Final audit record:
+`evidence/v4-final-audit.json`.
+
 ## Final Project Closure — 2026-11-02
 
 ### 1. Closeout Executive Summary
