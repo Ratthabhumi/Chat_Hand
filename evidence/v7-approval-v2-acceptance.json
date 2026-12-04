@@ -1,0 +1,90 @@
+{
+  "suite": "v7-approval-v2-acceptance",
+  "ts": "2026-12-04T15:17:00.159Z",
+  "summary": {
+    "passed": 11,
+    "failed": 0,
+    "total": 11
+  },
+  "results": [
+    {
+      "name": "v2.deny_by_default_unknown_capability_rejected",
+      "status": "PASS",
+      "detail": "deny-by-default verified"
+    },
+    {
+      "name": "v2.confined_read_only_without_approval",
+      "status": "PASS",
+      "detail": {
+        "commandJobId": "ebfb630e-1e49-4e33-868d-ccff66ae4808",
+        "authorization": "confined_read_only"
+      }
+    },
+    {
+      "name": "v2.confined_read_only_kill_switch_reversible",
+      "status": "PASS",
+      "detail": "kill switch immediately forced manual approval"
+    },
+    {
+      "name": "v2.read_only_write_denied_without_approval",
+      "status": "PASS",
+      "detail": "write blocked without approval"
+    },
+    {
+      "name": "v2.file_deletion_package_install_and_deployment_denied",
+      "status": "PASS",
+      "detail": "deletion, arbitrary command, package install, and deployment all denied"
+    },
+    {
+      "name": "v2.path_traversal_and_junction_escape_denied",
+      "status": "PASS",
+      "detail": "traversal, prefix-sibling, and junction escape denied"
+    },
+    {
+      "name": "v2.cross_project_and_cross_session_read_denied",
+      "status": "PASS",
+      "detail": {
+        "jobId": "00fc7e0c-fc30-470e-b4fd-3bc10444b881"
+      }
+    },
+    {
+      "name": "v2.grant_expiry_branch_head_agent_routing_scope_denials",
+      "status": "PASS",
+      "detail": "all drift, scope, junction-escape, self-mod, and expiry checks denied"
+    },
+    {
+      "name": "v2.grant_invocation_limit_and_revocation_denied",
+      "status": "PASS",
+      "detail": "invocation cap and immediate revocation enforced"
+    },
+    {
+      "name": "v2.privileged_approval_ux_context_and_cli_rendering",
+      "status": "PASS",
+      "detail": "Approval V2 UX context present in MCP response and CLI"
+    },
+    {
+      "name": "v2.audit_chain_intact_and_records_confinement_and_denials",
+      "status": "PASS",
+      "detail": {
+        "events": [
+          "approval.requested",
+          "confinement.executed",
+          "isolation.denied",
+          "job.finished",
+          "job.started",
+          "monitor.disabled",
+          "monitor.log",
+          "policy.decision",
+          "server.shutdown",
+          "server.started",
+          "session.denied",
+          "tool.denied",
+          "tool.invoked",
+          "trust_grant.created",
+          "trust_grant.revoked",
+          "trust_grant.used"
+        ]
+      }
+    }
+  ]
+}

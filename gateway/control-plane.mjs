@@ -21,17 +21,31 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { canonicalRoot, resolveInside, looksBinary } from './lib/paths.mjs';
+import { canonicalRoot, resolveInside, isInside, looksBinary } from './lib/paths.mjs';
 import { AuditLog, hashPayload } from './lib/audit.mjs';
 import { ApprovalGate } from './lib/approvals.mjs';
 import { CommandPolicy } from './lib/commands.mjs';
 import { resolveStateDir, ensureStateDir } from './lib/state.mjs';
-import { loadProjects, selectProject, isDeniedRelative as projectDenied, relativeTo } from './lib/profiles.mjs';
+import { loadProjects, selectProject, isDeniedRelative as projectDenied, isProtectedWriteRelative, relativeTo } from './lib/profiles.mjs';
 import { LockManager } from './lib/locks.mjs';
-import { loadAgents, listAgents, verifyAgent, buildAgentPlan } from './lib/agents.mjs';
+import { loadAgents, listAgents, verifyAgent, buildAgentPlan, AGENT_CACHE_MS } from './lib/agents.mjs';
+import { loadRouting, checkRouting, readPreflight, providerOf } from './lib/routing.mjs';
 import { snapshotWorkspace, diffManifest, isInScope } from './lib/scope.mjs';
-import { JobStore, ACTIVE_STATUSES, TERMINAL_STATUSES, lifecycleOf } from './lib/job-store.mjs';
+import { JobStore, ACTIVE_STATUSES, TERMINAL_STATUSES, lifecycleOf, detectSensitive } from './lib/job-store.mjs';
 import { createMonitor } from './lib/job-monitor.mjs';
+import { createAgentMonitorManager } from './lib/agent-monitor-manager.mjs';
+import { createWindowsMonitorAdapter } from './lib/monitor-process.mjs';
+import { evaluatePolicy, DECISION } from './lib/auto-approve.mjs';
+import { LeaseStore } from './lib/lease.mjs';
+import {
+  TrustGrantStore, agentBindingFingerprint, routingBindingFingerprint,
+  grantReference, isGrantHardDenied
+} from './lib/trust-grant.mjs';
+import { createToolCatalog, classifyJsonRpcMessage, computeCatalogHash } from './lib/mcp-catalog.mjs';
+import {
+  classifyCapability, readConfinementConfig, verifyConfinedReadOnlyCommand
+} from './lib/read-only-confinement.mjs';
+import { evaluateDiagnostics } from './lib/diagnostics.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const AGENT_RUNNER = path.join(HERE, 'lib', 'agent-runner.mjs');
@@ -46,6 +60,79 @@ const DEFAULT_PROJECT = process.env.CHATHAND_PROJECT || policy.defaultProject ||
 const DEFAULT_PROJECT_PROFILE = selectProject(PROJECTS, DEFAULT_PROJECT);
 const AGENTS = loadAgents(AGENTS_FILE);
 
+// Model routing: one source of truth, fail closed. The registry is only the argv
+// template; every launch must prove the argv matches the policy.
+const ROUTING_FILE = process.env.CHATHAND_ROUTING || path.join(HERE, 'model-routing.json');
+const ROUTING_PREFLIGHT_FILE = process.env.CHATHAND_ROUTING_PREFLIGHT || path.join(HERE, 'model-routing.verified.json');
+const ROUTING = loadRouting(ROUTING_FILE);
+const ROUTING_PREFLIGHT = readPreflight(ROUTING_PREFLIGHT_FILE, ROUTING.manifest?.policyVersion || null);
+
+function routingFor(agentId, role) {
+  const entry = ROUTING.manifest?.agents?.[agentId]?.[role] || null;
+  const templateArgs = AGENTS[agentId]?.modes?.[role]?.args || [];
+  const check = ROUTING.ok
+    ? checkRouting(ROUTING.manifest, agentId, role, templateArgs, templateArgs)
+    : { ok: false, code: 'MODEL_CONFIG_INVALID', detail: (ROUTING.errors || [])[0] || 'routing manifest invalid' };
+  return {
+    role,
+    model: entry?.model ?? null,
+    provider: entry?.model ? providerOf(entry.model) : null,
+    modelSource: entry?.modelSource || null,
+    // null means "no model was checked" (a CLI-default agent), never "allowed".
+    allowlisted: entry?.model ? check.ok : null,
+    routingConsistent: check.ok,
+    code: check.ok ? null : check.code,
+    detail: check.ok ? null : check.detail,
+    timeoutSec: entry?.timeoutSec ?? null,
+    preflightPassed: ROUTING_PREFLIGHT.passed,
+    preflightStale: ROUTING_PREFLIGHT.stale,
+    preflightVerifiedAt: ROUTING_PREFLIGHT.verifiedAt,
+    liveSmoke: ROUTING_PREFLIGHT.liveSmoke,
+    outputTokenCap: 'unsupported'
+  };
+}
+
+// Re-read the authorization facts a Trust Grant is bound to. The registry and
+// routing manifest are reloaded from disk (not just the startup copy), so a
+// mid-run edit fails closed. The in-memory plan must match disk as well, or the
+// grant would authorize the old argv while the new file says something else.
+function currentGrantBinding(agentId, role) {
+  try {
+    const agents = loadAgents(AGENTS_FILE);
+    const routing = loadRouting(ROUTING_FILE);
+    if (!routing.ok) return { ok: false, reason: 'GRANT_ROUTING_INVALID' };
+    const agent = agents[agentId];
+    if (!agent || !agent.modes?.[role]) return { ok: false, reason: 'GRANT_AGENT_MISMATCH' };
+    const diskAgent = agentBindingFingerprint(agent, role);
+    const memoryAgent = agentBindingFingerprint(AGENTS[agentId], role);
+    if (diskAgent !== memoryAgent) return { ok: false, reason: 'GRANT_AGENT_DRIFT' };
+    if (!ROUTING.manifest) return { ok: false, reason: 'GRANT_ROUTING_INVALID' };
+    const diskRouting = routingBindingFingerprint(routing.manifest, agentId, role);
+    const memoryRouting = routingBindingFingerprint(ROUTING.manifest, agentId, role);
+    if (diskRouting !== memoryRouting) return { ok: false, reason: 'GRANT_ROUTING_DRIFT' };
+    return {
+      ok: true,
+      agentFingerprint: memoryAgent,
+      routingFingerprint: memoryRouting,
+      routingPolicyVersion: routing.manifest.policyVersion
+    };
+  } catch (error) {
+    return { ok: false, reason: `GRANT_BINDING_UNAVAILABLE:${String(error.code || error.message || error).slice(0, 80)}` };
+  }
+}
+
+function grantBindingDrift(grant, repo, binding) {
+  if (!grant) return 'GRANT_NOT_FOUND';
+  if (!repo) return 'GRANT_REPO_UNAVAILABLE';
+  if (repo.branch !== grant.branch) return 'GRANT_BRANCH_MISMATCH';
+  if (repo.head !== grant.head) return 'GRANT_HEAD_MISMATCH';
+  if (!binding.ok) return binding.reason;
+  if (binding.agentFingerprint !== grant.agentFingerprint) return 'GRANT_AGENT_DRIFT';
+  if (binding.routingPolicyVersion !== grant.routingPolicyVersion) return 'GRANT_ROUTING_DRIFT';
+  if (binding.routingFingerprint !== grant.routingFingerprint) return 'GRANT_ROUTING_DRIFT';
+  return null;
+}
+
 const LIMITS = {
   maxReadBytes: 262144,
   maxSearchResults: 100,
@@ -59,10 +146,32 @@ const LIMITS = {
 };
 
 const SKIP_DIRS = new Set(policy.skipDirectoryNames || []);
-const SNAPSHOT_SKIP_DIRS = new Set();
+// Snapshots must use the policy exclusions, except `.git`: snapshotWorkspace has
+// special handling that keeps `.git/config` and `.git/hooks` visible so a write
+// there is still detected. An empty set here walked venv/clients/dist (~97k
+// files in the EIMS workspace) and could block a launch for minutes.
+const SNAPSHOT_SKIP_DIRS = new Set([...SKIP_DIRS].filter((name) => name !== '.git'));
 const audit = new AuditLog(STATE_DIR);
 const approvals = new ApprovalGate(STATE_DIR, { ttlSeconds: policy.approvalTtlSeconds || 300 });
 const LOCKS = new LockManager(STATE_DIR);
+const LEASES = new LeaseStore(STATE_DIR, { policyVersion: policy.version });
+const TRUST_GRANTS = new TrustGrantStore(STATE_DIR, { policyVersion: policy.version, audit });
+const AUTO_APPROVE_FILE = path.join(STATE_DIR, 'auto-approve.json');
+const AUTO_APPROVE_MODES = new Set(['manual', 'tier1', 'tier2']);
+
+// Fail closed: missing/invalid mode or policy drift means manual approval.
+function currentAutoApproveMode() {
+  if (process.env.CHATHAND_AUTO_APPROVE === '0') return { mode: 'manual', reason: 'kill_switch' };
+  try {
+    const config = JSON.parse(fs.readFileSync(AUTO_APPROVE_FILE, 'utf8'));
+    if (config.policyVersion !== policy.version || !AUTO_APPROVE_MODES.has(config.mode)) {
+      return { mode: 'manual', reason: 'invalid_or_policy_drift' };
+    }
+    return { mode: config.mode, reason: 'configured' };
+  } catch {
+    return { mode: 'manual', reason: 'not_configured' };
+  }
+}
 
 // Auto Job Relay: durable job store + background monitor. The monitor runs in
 // this process but observes runner-owned files, so an MCP restart adopts a live
@@ -85,6 +194,53 @@ if (Number(process.env.CHATHAND_RELAY_STALE_MS) > 0) RELAY.heartbeatStaleMs = Nu
 if (Number(process.env.CHATHAND_RELAY_MONITOR_MS) > 0) RELAY.monitorIntervalMs = Number(process.env.CHATHAND_RELAY_MONITOR_MS);
 const STORE = new JobStore(STATE_DIR, { limits: LIMITS, policy: RELAY });
 const INSTANCE_ID = randomUUID();
+
+// Trigger C: auto-launch the EIMS Agent Monitor TUI when a Claude Code/OpenCode
+// job becomes running. The monitor is a read-only local observer; failing to
+// launch it must never affect the agent job.
+function resolveDefaultMonitorScriptPath() {
+  const candidates = [];
+  if (policy.monitor && typeof policy.monitor.scriptPath === 'string' && policy.monitor.scriptPath) {
+    candidates.push(policy.monitor.scriptPath);
+  }
+  const eimsProfile = PROJECTS.get('eims') || DEFAULT_PROJECT_PROFILE;
+  if (eimsProfile && eimsProfile.workspace) {
+    candidates.push(path.join(eimsProfile.workspace, 'scripts', 'agent-monitor', 'Watch-EimsAgentJobs.ps1'));
+  }
+  candidates.push('C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS\\scripts\\agent-monitor\\Watch-EimsAgentJobs.ps1');
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
+}
+
+const MONITOR = {
+  enabled: process.platform === 'win32',
+  agents: ['claude_code', 'opencode'],
+  scriptPath: resolveDefaultMonitorScriptPath(),
+  launcherPath: path.join(HERE, 'scripts', 'monitor-launch.ps1'),
+  idleGraceMs: 5000,
+  pollSeconds: 2,
+  maxRelaunchAttempts: 3,
+  disabledReason: process.platform === 'win32' ? null : 'UNSUPPORTED_PLATFORM',
+  ...(policy.monitor || {})
+};
+if (policy.monitor && policy.monitor.enabled === false && !MONITOR.disabledReason) {
+  MONITOR.disabledReason = 'DISABLED_BY_POLICY';
+}
+if (process.env.CHATHAND_MONITOR === '0') {
+  MONITOR.enabled = false;
+  MONITOR.disabledReason = 'DISABLED_BY_ENV';
+}
+if (Number(process.env.CHATHAND_MONITOR_IDLE_MS) >= 0) MONITOR.idleGraceMs = Number(process.env.CHATHAND_MONITOR_IDLE_MS);
+if (process.env.CHATHAND_MONITOR_AGENTS) {
+  MONITOR.agents = process.env.CHATHAND_MONITOR_AGENTS.split(',').map((value) => value.trim()).filter(Boolean);
+}
+if (process.env.CHATHAND_MONITOR_SCRIPT) MONITOR.scriptPath = process.env.CHATHAND_MONITOR_SCRIPT;
+if (MONITOR.enabled && (!fs.existsSync(MONITOR.scriptPath) || !fs.existsSync(MONITOR.launcherPath))) {
+  MONITOR.enabled = false;
+  MONITOR.disabledReason = 'MONITOR_SCRIPT_OR_LAUNCHER_MISSING';
+}
 
 const commandCache = new Map();
 
@@ -119,7 +275,13 @@ function projectDir(root, projectId) {
 function jobsDirFor(projectId) { return projectDir(JOBS_DIR, projectId); }
 function artifactsDirFor(projectId) { return projectDir(ARTIFACTS_DIR, projectId); }
 
-const SERVER_INFO = { name: 'chathand-control-plane', version: '6.0.0' };
+const SERVER_INFO = { name: 'chathand-control-plane', version: '7.0.0' };
+const ISOLATION_STATS = { count: 0, last: null };
+function recordIsolationViolation(reason, detail = {}) {
+  ISOLATION_STATS.count += 1;
+  ISOLATION_STATS.last = { at: new Date().toISOString(), reason, ...detail };
+  audit.record({ event: 'isolation.denied', reason, ...detail, result: 'denied' });
+}
 const LOCAL_APPDATA = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
 const TUNNEL_HEALTH_FILE = process.env.CHATHAND_TUNNEL_HEALTH_FILE
   || path.join(LOCAL_APPDATA, 'ChatHandTunnel', 'health.url');
@@ -165,7 +327,8 @@ const INSTRUCTIONS = [
   'Write, execute and agent-launch tools return status=approval_required with an approval ID.',
   'An approval can only be granted locally on the host by a human running gateway/approve.mjs. Re-send the identical call with approval_id to execute once.',
   'Agent roles are enforced: read_only agents cannot write; writers must hold a single-writer lock for their exact file scope.',
-  'Never report a write or job as done unless the response reports status=applied or status=started/succeeded with a jobId.'
+  'After agent.run returns started, call jobs.wait (bounded, repeat if still_running) or jobs.get_result later, and include the final status and output in the answer. Call jobs.ack_result only after the user has actually seen the result. The server cannot push messages into the conversation.',
+  'Never report a write or job as done unless the response reports status=applied or status=started/succeeded with a jobId, and never report a completed result without jobs.wait/jobs.get_result returning one.'
 ].join(' ');
 
 // ---------------------------------------------------------------------------
@@ -241,17 +404,32 @@ function errorResult(code, detail) {
   };
 }
 
-function requireApproval(ctx, { tool, args, operation, target, summary, preview }) {
-  const request = approvals.request({ tool, args, operation, target, summary, preview });
+function requireApproval(ctx, { tool, args, operation, target, summary, preview, context = null }) {
+  const enrichedContext = {
+    project: context?.project ?? args?.project ?? DEFAULT_PROJECT,
+    sessionId: sessionOf(ctx),
+    agentId: context?.agentId ?? args?.agentId ?? null,
+    role: context?.role ?? args?.role ?? null,
+    branch: context?.branch ?? null,
+    head: context?.head ?? null,
+    requestedScope: context?.requestedScope ?? null,
+    whyApprovalRequired: context?.whyApprovalRequired || 'Operation is not classified as enforceably confined read-only and requires explicit human authorization.',
+    trustGrant: context?.trustGrant || { applicable: false, status: 'not_applicable', reason: 'Trust Grants apply only to scoped writer agent.run operations.' }
+  };
+  const request = approvals.request({ tool, args, operation, target, summary, preview, context: enrichedContext });
+  const revokeAction = `node "${path.join(HERE, 'approve.mjs')}" ${request.id} --revoke`;
   audit.record({
     event: 'approval.requested',
     tool,
     sessionId: ctx.sessionId,
     requestId: ctx.requestId,
     approvalId: request.id,
+    projectId: enrichedContext.project,
     operation,
     target,
+    whyApprovalRequired: enrichedContext.whyApprovalRequired,
     expiresAt: request.expiresAt,
+    ttlSeconds: request.ttlSeconds,
     result: 'pending_local_human_approval'
   });
   return textResult({
@@ -262,13 +440,15 @@ function requireApproval(ctx, { tool, args, operation, target, summary, preview 
     target,
     summary,
     payloadHash: request.payloadHash,
+    context: enrichedContext,
     localAction: `node "${path.join(HERE, 'approve.mjs')}" ${request.id} --approve`,
+    revokeAction,
     note: 'A human must run the local approval command on the host. Chat confirmation alone is not authorization.'
   }, { readOnly: false });
 }
 
-function consumeApproval(ctx, approvalId, hash) {
-  const decision = approvals.consume(approvalId, hash);
+function consumeApproval(ctx, approvalId, hash, target = null) {
+  const decision = approvals.consume(approvalId, hash, { target });
   audit.record({
     event: 'approval.decision',
     tool: ctx.tool,
@@ -282,9 +462,73 @@ function consumeApproval(ctx, approvalId, hash) {
 }
 
 // ---------------------------------------------------------------------------
+// ALAP policy decision point
+
+function gitIdentity(project) {
+  try {
+    const probe = spawnSync('git', ['-C', project.workspace, 'rev-parse', '--abbrev-ref', 'HEAD'], {
+      encoding: 'utf8', timeout: 10000, windowsHide: true,
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+    });
+    const head = spawnSync('git', ['-C', project.workspace, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8', timeout: 10000, windowsHide: true,
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+    });
+    if (probe.status !== 0 || head.status !== 0) return null;
+    return {
+      workspaceRealPath: project.workspace,
+      branch: String(probe.stdout || '').trim() || null,
+      head: String(head.stdout || '').trim() || null
+    };
+  } catch {
+    return null;
+  }
+}
+
+function authorizeGated({ ctx, operation, facts, leaseId = null }) {
+  const modeInfo = currentAutoApproveMode();
+  let lease = null;
+  let leaseError = null;
+  if (leaseId) {
+    const verified = LEASES.verify(leaseId, { policyVersion: policy.version });
+    if (verified.ok) lease = verified.lease;
+    else leaseError = verified.reason;
+  }
+  const decision = evaluatePolicy({
+    mode: modeInfo.mode,
+    policyVersion: policy.version,
+    operation,
+    facts,
+    lease,
+    leaseError
+  });
+  const decisionId = randomUUID();
+  audit.record({
+    event: 'policy.decision',
+    decisionId,
+    tool: ctx.tool,
+    operation,
+    projectId: facts.project?.id || null,
+    agentId: facts.agentId || null,
+    role: facts.role || null,
+    leaseId: leaseId || null,
+    policyVersion: policy.version,
+    mode: modeInfo.mode,
+    modeReason: modeInfo.reason,
+    decision: decision.decision,
+    reasonCode: decision.reasonCode,
+    planHash: decision.detail?.planHash || facts.planHash || null,
+    paths: Array.isArray(facts.patches) ? facts.patches.map((item) => item.relative).slice(0, 50) : undefined,
+    sessionId: ctx.sessionId,
+    result: decision.decision
+  });
+  return { ...decision, decisionId, mode: modeInfo.mode, lease };
+}
+
+// ---------------------------------------------------------------------------
 // job runner
 
-function startJob({ project, commandId, plan, testLabel, hostSessionId }) {
+function startJob({ project, commandId, plan, testLabel, hostSessionId, authorization = null }) {
   const jobId = randomUUID();
   const artifactPath = path.join(artifactsDirFor(project.id), `${jobId}.log`);
   const jobFile = path.join(jobsDirFor(project.id), `${jobId}.json`);
@@ -304,7 +548,8 @@ function startJob({ project, commandId, plan, testLabel, hostSessionId }) {
     artifact: artifactPath,
     stdoutBytes: 0,
     stderrBytes: 0,
-    truncated: false
+    truncated: false,
+    authorization: authorization || null
   };
   jobs.set(jobId, record);
   fs.writeFileSync(jobFile, JSON.stringify(record, null, 2), 'utf8');
@@ -402,12 +647,36 @@ function releaseWriterLock(job) {
  * so this process can exit without affecting a running agent.
  */
 function spawnAgentJob({
-  jobId, project, agentId, taskId, prompt, cwd, role, scope, approvalId, plan, timeoutMs, ctx
+  jobId, project, agentId, taskId, taskTitle, prompt, cwd, role, scope, approvalId, trustGrantId = null, authorization = 'approval', plan, timeoutMs, ctx,
+  manifest: preparedManifest = null
 }) {
   const artifactDir = STORE.artifactDir(project.id, jobId);
   const stdoutPath = path.join(artifactDir, 'stdout.log');
   const stderrPath = path.join(artifactDir, 'stderr.log');
   const runToken = `${randomUUID()}${randomUUID()}`.replace(/-/g, '');
+  // A grant id is bearer authority. Only a non-reversible reference is exposed
+  // in the job record, job.json and job summaries; the full id stays in audit.
+  const trustGrantRef = trustGrantId ? grantReference(trustGrantId) : null;
+
+  // Read-only display metadata for the EIMS monitor. Never includes the prompt,
+  // command line, environment or tokens.
+  try {
+    fs.writeFileSync(path.join(artifactDir, 'job.json'), JSON.stringify({
+      jobId,
+      projectId: project.id,
+      taskId,
+      taskTitle: taskTitle || null,
+      agentId,
+      agentDisplayName: AGENTS[agentId]?.displayName || agentId,
+      role,
+      cwd: path.relative(project.workspace, cwd).replace(/\\/g, '/') || '.',
+      authorization,
+      trustGrantRef,
+      startedAt: new Date().toISOString()
+    }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch (error) {
+    audit.record({ event: 'job.metadata_failed', jobId, projectId: project.id, error: String(error.message || error).slice(0, 200) });
+  }
 
   const record = {
     jobId,
@@ -415,11 +684,14 @@ function spawnAgentJob({
     kind: 'agent',
     agentId,
     taskId,
+    taskTitle: taskTitle || null,
     role,
     scope,
     cwd,
     promptHash: sha256(Buffer.from(prompt, 'utf8')),
     approvalId,
+    trustGrantRef,
+    authorization,
     hostSessionId: sessionOf(ctx),
     sessionSource: sessionSourceOf(ctx),
     originRequestId: (ctx && ctx.requestId) || null,
@@ -447,22 +719,24 @@ function spawnAgentJob({
     monitorInstanceId: INSTANCE_ID
   };
 
-  let manifest = null;
-  try {
-    manifest = snapshotWorkspace(project, { skipDirs: SNAPSHOT_SKIP_DIRS });
-  } catch (error) {
-    if (role === 'writer') {
-      try { LOCKS.release(project.id, jobId); } catch { /* noop */ }
+  let manifest = preparedManifest;
+  if (!manifest) {
+    try {
+      manifest = snapshotWorkspace(project, { skipDirs: SNAPSHOT_SKIP_DIRS });
+    } catch (error) {
+      if (role === 'writer') {
+        try { LOCKS.release(project.id, jobId); } catch { /* noop */ }
+      }
+      audit.record({
+        event: 'agent.snapshot_failed',
+        jobId,
+        projectId: project.id,
+        agentId,
+        error: String(error.message || error).slice(0, 300),
+        result: 'refused'
+      });
+      throw new Error(`SNAPSHOT_FAILED:${error.message}`);
     }
-    audit.record({
-      event: 'agent.snapshot_failed',
-      jobId,
-      projectId: project.id,
-      agentId,
-      error: String(error.message || error).slice(0, 300),
-      result: 'refused'
-    });
-    throw new Error(`SNAPSHOT_FAILED:${error.message}`);
   }
   STORE.saveManifest(jobId, project.id, manifest);
   STORE.create(record);
@@ -519,11 +793,17 @@ function spawnAgentJob({
     scope,
     cwd: path.relative(project.workspace, cwd).replace(/\\/g, '/') || '.',
     approvalId,
+    trustGrantId,
+    authMode: authorization,
     pid: child.pid,
     runnerPid: child.pid,
     monitorInstanceId: INSTANCE_ID,
     artifact: path.relative(STATE_DIR, artifactDir)
   });
+
+  // Trigger C. Fire-and-forget: monitor startup must never delay or fail a job.
+  agentMonitor.onJobRunning({ ...record, status: 'running', runnerPid: child.pid, pid: child.pid })
+    .catch((error) => audit.record({ event: 'monitor.launch_failed', jobId, error: String(error.message || error).slice(0, 200) }));
 
   return { ...record, runnerPid: child.pid, pid: child.pid };
 }
@@ -571,10 +851,13 @@ async function finalizeLocked(job, exit, { reconcile = false } = {}) {
   if (!exit) {
     status = 'interrupted';
     error = error || 'RUNNER_LOST';
-  } else if (exit.timedOut) {
+  } else if (exit.timedOut || exit.status === 'timed_out') {
     status = 'timed_out';
-  } else if (current.cancelled || current.cancelRequestedAt) {
+  } else if (current.cancelled || current.cancelRequestedAt || exit.status === 'cancelled') {
     status = 'cancelled';
+  } else if (exit.killReason === 'TRUNCATED' || exit.error || exit.status === 'failed') {
+    status = 'failed';
+    error = error || (exit.killReason === 'TRUNCATED' ? 'TRUNCATED' : 'RUNNER_REPORTED_FAILURE');
   } else if (exit.exitCode === 0) {
     status = 'completed';
   } else {
@@ -593,7 +876,17 @@ async function finalizeLocked(job, exit, { reconcile = false } = {}) {
       const after = snapshotWorkspace(project, { skipDirs: SNAPSHOT_SKIP_DIRS });
       after.root = project.workspace;
       const diff = diffManifest(before, after);
-      const outside = diff.changed.filter((rel) => current.role === 'read_only' || !isInScope(rel, current.scope));
+      // Grant scope is not enough: every changed path under it is re-checked
+      // against the hard-deny segments. A nested .git/.github/.claude, agent
+      // instruction/config file or control file fails the job even when the
+      // top-level scope string was ordinary code.
+      const hardDenied = current.authorization === 'trust_grant'
+        ? diff.changed.filter((rel) => isGrantHardDenied(rel, { workspaceRealPath: project.workspace }))
+        : [];
+      const hardDeniedSet = new Set(hardDenied);
+      const outside = diff.changed.filter((rel) => current.role === 'read_only'
+        || hardDeniedSet.has(rel)
+        || !isInScope(rel, current.scope));
       if (outside.length > 0) {
         scopeViolation = outside.slice(0, 50);
         status = 'failed';
@@ -605,7 +898,8 @@ async function finalizeLocked(job, exit, { reconcile = false } = {}) {
           agentId: current.agentId,
           role: current.role,
           scope: current.scope,
-          outside: outside.slice(0, 50)
+          outside: outside.slice(0, 50),
+          hardDenied: hardDenied.slice(0, 50)
         });
       }
     }
@@ -715,6 +1009,7 @@ async function finalizeLocked(job, exit, { reconcile = false } = {}) {
     stderrSha256: result.artifacts.stderr ? result.artifacts.stderr.sha256 : null,
     resultId: result.resultId
   });
+  agentMonitor.onJobTerminal(job.jobId);
   return finalized;
 }
 
@@ -923,6 +1218,7 @@ async function interruptAgentJob(job, reason) {
       stdoutBytes: artifacts.streams.stdout ? artifacts.streams.stdout.bytes : 0,
       result: 'interrupted'
     });
+    agentMonitor.onJobTerminal(job.jobId);
     return true;
   } finally {
     STORE.endFinalize(job.jobId, job.projectId);
@@ -1029,10 +1325,15 @@ const TOOLS = [
   },
   {
     name: 'workspace.job_status',
-    description: 'Use this to poll a test/command job started by workspace.run_tests or workspace.run_command. Returns status, exit code, duration and artifact path. Read-only.',
+    description: 'Use this to poll a test/command job started by workspace.run_tests or workspace.run_command. Returns status, exit code, duration and artifact path. Same-session only; cross-session status requires a local approval.',
     inputSchema: {
       type: 'object',
-      properties: { jobId: { type: 'string' } },
+      properties: {
+        jobId: { type: 'string' },
+        project: { type: 'string', description: 'Project profile id. Default eims.' },
+        cross_session: { type: 'boolean', description: 'Read a job owned by another session; requires approval_id' },
+        approval_id: { type: 'string' }
+      },
       required: ['jobId'],
       additionalProperties: false
     },
@@ -1054,7 +1355,7 @@ const TOOLS = [
   },
   {
     name: 'workspace.apply_patch',
-    description: 'Use this to propose an exact text replacement in one or more EIMS files. Requires sha256 precondition and a unique oldText match. The call returns status=approval_required; a human must approve locally, then the identical call with approval_id applies once. Write action.',
+    description: 'Use this to propose an exact text replacement in one or more EIMS files. Requires sha256 precondition and a unique oldText match. Without authorization the call returns status=approval_required; a human must approve locally, then the identical call with approval_id applies once. With an active local ALAP lease, lease_id authorizes a scoped write without a per-call approval. Write action.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1075,7 +1376,8 @@ const TOOLS = [
             additionalProperties: false
           }
         },
-        approval_id: { type: 'string', description: 'Approval id returned by the first call' }
+        approval_id: { type: 'string', description: 'Approval id returned by the first call' },
+        lease_id: { type: 'string', description: 'Local ALAP lease id for a scoped gateway-mediated write' }
       },
       required: ['summary', 'patches'],
       additionalProperties: false
@@ -1120,12 +1422,13 @@ const TOOLS = [
   },
   {
     name: 'agent.run',
-    description: 'Use this to launch one approved agent on one task inside a project profile. Every launch returns approval_required first; a human must approve locally, then the identical call with approval_id starts the job. Writers must declare a non-empty file scope and hold the single-writer lock. Read-only agents cannot declare scope. Execute action.',
+    description: 'Use this to launch one approved agent on one task inside a project profile. Every launch returns approval_required first unless a local human-created Trust Grant covers the exact project/branch/HEAD/agent/role/scope/agent-definition/routing; a human must approve locally, then the identical call with approval_id starts the job. Writers must declare a non-empty file scope and hold the single-writer lock. Read-only agents cannot declare scope, and read_only grants are disabled. After status=started, call jobs.wait (repeat while still_running) or jobs.get_result later before answering; the server cannot push the result into the chat. Execute action.',
     inputSchema: {
       type: 'object',
       properties: {
         agentId: { type: 'string', description: 'Approved agent id from agent.list' },
         taskId: { type: 'string', description: 'Optional caller task label; generated when omitted' },
+        taskTitle: { type: 'string', description: 'Optional human-readable task title (max 120 chars) shown in results and the monitor. Never include secrets.' },
         prompt: { type: 'string', description: 'Explicit task prompt (max 20000 chars)' },
         cwd: { type: 'string', description: 'Workspace-relative working directory. Default "."' },
         role: { type: 'string', enum: ['read_only', 'writer'] },
@@ -1136,6 +1439,7 @@ const TOOLS = [
         },
         timeoutSec: { type: 'integer', minimum: 10, maximum: 900 },
         project: { type: 'string', description: 'Project profile id. Default eims.' },
+        trust_grant_id: { type: 'string', description: 'Local one-time Trust Grant id (writer roles only; read_only grants are disabled). Mutually exclusive with approval_id. Never echo this id in chat or logs: it is bearer authority. Only operations fully inside the grant are allowed.' },
         approval_id: { type: 'string' }
       },
       required: ['agentId', 'prompt', 'role'],
@@ -1145,12 +1449,14 @@ const TOOLS = [
   },
   {
     name: 'agent.cancel',
-    description: 'Use this to cancel a running agent job owned by the same project. Terminates the process tree, releases the writer lock, and records a cancellation audit event. No approval is required because cancellation reduces risk.',
+    description: 'Use this to cancel a running agent job owned by the same project. Terminates the process tree, releases the writer lock, and records a cancellation audit event. Same-session cancellation requires no approval; cross-session cancellation requires a local approval because it is a destructive action against another session.',
     inputSchema: {
       type: 'object',
       properties: {
         jobId: { type: 'string' },
-        project: { type: 'string', description: 'Project profile id. Default eims.' }
+        project: { type: 'string', description: 'Project profile id. Default eims.' },
+        cross_session: { type: 'boolean', description: 'Cancel a job owned by another session; requires approval_id' },
+        approval_id: { type: 'string' }
       },
       required: ['jobId'],
       additionalProperties: false
@@ -1159,13 +1465,16 @@ const TOOLS = [
   },
   {
     name: 'jobs.list',
-    description: 'Use this to see agent/test jobs for this session (default) or the whole project (scope=project). Returns status, exit code, duration, bytes and result id. Read-only. Prefer this over polling workspace.job_status.',
+    description: 'Use this to see agent/test jobs for this session (default) or the whole project (scope=project). Returns task title, status, delivery state and result id. Filter with resultState or unacknowledged=true to find results that still need to be shown to the user. Read-only. Prefer this over polling workspace.job_status.',
     inputSchema: {
       type: 'object',
       properties: {
         project: { type: 'string', description: 'Project profile id. Default eims.' },
         scope: { type: 'string', enum: ['session', 'project'], description: 'session (default) limits results to the originating session.' },
-        status: { type: 'string', description: 'Exact status filter, e.g. running or result_available.' },
+        status: { type: 'string', description: 'Exact status filter, e.g. running, completed, succeeded, failed, cancelled, timed_out, or result_available.' },
+        agentId: { type: 'string', description: 'Exact agent filter, e.g. claude_code or opencode.' },
+        resultState: { type: 'string', enum: ['available', 'retrieved', 'acknowledged'], description: 'Filter by result delivery state.' },
+        unacknowledged: { type: 'boolean', description: 'Only terminal jobs whose result has not been acknowledged by the user.' },
         limit: { type: 'integer', minimum: 1, maximum: 50 }
       },
       additionalProperties: false
@@ -1242,7 +1551,12 @@ for (const tool of TOOLS) {
   }
 }
 
-const TOOL_NAMES = new Set(TOOLS.map((tool) => tool.name));
+const CATALOG = createToolCatalog(TOOLS, {
+  dynamic: false,
+  onAudit: (entry) => audit.record(entry)
+});
+const EXPECTED_CATALOG_HASH = computeCatalogHash(TOOLS);
+const TOOL_NAMES = CATALOG.toolNames;
 
 // ---------------------------------------------------------------------------
 // tool implementations
@@ -1283,10 +1597,36 @@ async function readTunnelHealth() {
   return info;
 }
 
+function collectAgentRoutingChecks() {
+  const checks = [];
+  for (const [agentId, agent] of Object.entries(AGENTS)) {
+    for (const role of Object.keys(agent?.modes || {})) {
+      const info = routingFor(agentId, role);
+      checks.push({ agentId, role, routingConsistent: info.routingConsistent, code: info.code });
+    }
+  }
+  return checks;
+}
+
 async function toolBrokerStatus(ctx) {
   const pending = approvals.listPending().filter((record) => record.status === 'pending').length;
   const running = loadRunningJobs().filter((job) => ['queued', 'approval_pending', 'running'].includes(job.status)).length;
   const tunnel = await readTunnelHealth();
+  const catalogSnapshot = CATALOG.snapshot({ sessionId: sessionOf(ctx) });
+  const confinement = readConfinementConfig(STATE_DIR, policy, process.env);
+  const diagnostics = evaluateDiagnostics({
+    brokerReady: true,
+    tunnel,
+    catalog: catalogSnapshot,
+    expectedCatalogHash: EXPECTED_CATALOG_HASH,
+    observedHostCatalog: null,
+    approvalsPending: pending,
+    confinement,
+    isolationViolations: ISOLATION_STATS.count,
+    lastIsolationViolation: ISOLATION_STATS.last,
+    routing: ROUTING,
+    agentRoutingChecks: collectAgentRoutingChecks()
+  });
   audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, result: 'ok' });
   return textResult({
     status: 'ready',
@@ -1298,11 +1638,16 @@ async function toolBrokerStatus(ctx) {
       enabled: project.enabled,
       workspace: project.workspace,
       roles: [...project.allowedRoles],
-      agents: [...project.allowedAgents]
+      agents: [...project.allowedAgents],
+      safetyPolicy: project.safetyPolicy || null
     })),
     policyVersion: policy.version,
     tunnel,
-    agents: listAgents(AGENTS),
+    catalog: catalogSnapshot,
+    confinement,
+    diagnostics,
+    agents: listAgents(AGENTS, { env: buildChildEnv() }),
+    availability: { source: 'shared-cache', cacheTtlMs: AGENT_CACHE_MS },
     approvalsPending: pending,
     jobsRunning: running,
     relay: {
@@ -1311,6 +1656,7 @@ async function toolBrokerStatus(ctx) {
       waitMaxMs: RELAY.waitMaxMs,
       heartbeatStaleMs: RELAY.heartbeatStaleMs,
       monitor: monitor.stats(),
+      agentMonitor: agentMonitor.stats(),
       delivery: 'on-demand (jobs.wait / jobs.get_result); no unsolicited ChatGPT message injection'
     },
     auditRecordsThisProcess: audit.count,
@@ -1340,6 +1686,8 @@ function loadRunningJobs() {
 }
 
 function toolSessionStatus(ctx) {
+  const catalogSnapshot = CATALOG.snapshot({ sessionId: sessionOf(ctx) });
+  const confinement = readConfinementConfig(STATE_DIR, policy, process.env);
   audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, result: 'ok' });
   return textResult({
     status: 'bound',
@@ -1352,11 +1700,22 @@ function toolSessionStatus(ctx) {
       enabled: project.enabled,
       workspace: project.workspace
     })),
-    approvalMode: 'local-single-use',
+    approvalMode: 'approval-v2-confined-read-only',
     approvalTtlSeconds: policy.approvalTtlSeconds,
-    exposedTools: TOOLS.map((tool) => ({
+    confinement,
+    catalog: {
+      mode: catalogSnapshot.mode,
+      listChanged: catalogSnapshot.listChanged,
+      catalogVersion: catalogSnapshot.catalogVersion,
+      catalogHash: catalogSnapshot.catalogHash,
+      sessionCatalogHash: catalogSnapshot.sessionCatalogHash,
+      sessionInventoryStale: catalogSnapshot.sessionInventoryStale,
+      hostCatalogFreshness: 'UNKNOWN'
+    },
+    exposedTools: CATALOG.listTools().map((tool) => ({
       name: tool.name,
-      readOnly: tool.annotations?.readOnlyHint === true
+      readOnly: tool.annotations?.readOnlyHint === true,
+      classification: classifyCapability(tool.name).classification
     }))
   });
 }
@@ -1483,7 +1842,12 @@ function toolSearch(ctx, args) {
 }
 
 async function runGit(project, commandId, timeoutMs) {
-  const commandPolicy = commandFor(project, commandId);
+  let commandPolicy;
+  try {
+    commandPolicy = commandFor(project, commandId);
+  } catch (error) {
+    return { ok: false, code: null, out: '', err: '', error: String(error.message || error) };
+  }
   const plan = commandPolicy.plan([]);
   return new Promise((resolve) => {
     const child = spawn(plan.command, plan.args, {
@@ -1504,24 +1868,45 @@ async function runGit(project, commandId, timeoutMs) {
     child.stdout.on('data', (chunk) => { if (out.length < cap) out += chunk.toString('utf8'); });
     child.stderr.on('data', (chunk) => { if (err.length < cap) err += chunk.toString('utf8'); });
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* noop */ } }, timeoutMs);
-    child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, error: String(error.message) }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, out, err }); });
+    child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, code: null, out, err, error: String(error.message) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code, out, err, error: null }); });
   });
 }
 
 async function toolDiff(ctx) {
   const project = projectFromArgs({ ...ctx.args, project: ctx.args?.project });
   const status = await runGit(project, 'git_status', 20000);
+  if (status.error) {
+    audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, projectId: project.id, result: 'error', error: status.error });
+    return errorResult(status.error.split(':')[0] || 'GIT_UNAVAILABLE', status.error);
+  }
+  const notGitRepo = !status.ok && /not a git repository/i.test(String(status.err || ''));
+  if (notGitRepo) {
+    audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, projectId: project.id, result: 'not_a_git_repo' });
+    return textResult({
+      status: 'not_a_git_repo',
+      isGitRepo: false,
+      project: project.id,
+      workspace: project.workspace,
+      statusExitCode: status.code,
+      statusText: '',
+      diffStat: '',
+      error: (status.err || 'not a git repository').trim()
+    });
+  }
   const stat = await runGit(project, 'git_diff_stat', 20000);
-  audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, projectId: project.id, result: status.ok ? 'ok' : 'error' });
+  const ok = status.ok && stat.ok;
+  const errText = status.ok ? (stat.ok ? null : (stat.error || stat.err)) : status.err;
+  audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, projectId: project.id, result: ok ? 'ok' : 'error' });
   return textResult({
-    status: status.ok && stat.ok ? 'ok' : 'error',
+    status: ok ? 'ok' : 'error',
+    isGitRepo: true,
     project: project.id,
     workspace: project.workspace,
     statusExitCode: status.code,
     statusText: (status.out || '').trim(),
     diffStat: (stat.out || '').trim(),
-    error: status.ok ? (stat.ok ? null : stat.err) : status.err
+    error: errText ? String(errText).trim() : null
   });
 }
 
@@ -1529,6 +1914,8 @@ function toolJobStatus(ctx, args) {
   const project = projectFromArgs(args);
   const job = loadJob(args.jobId, project.id);
   if (!job || (job.projectId && job.projectId !== project.id)) return errorResult('JOB_NOT_FOUND', args.jobId);
+  const session = authorizeSession(ctx, job, args, { operation: 'job_status_cross_session', target: `${project.id}:${job.jobId}` });
+  if (!session.ok) return session.result;
   audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, jobId: job.jobId, result: 'ok' });
   return textResult({
     status: 'ok',
@@ -1576,6 +1963,12 @@ function authorizeSession(ctx, job, args, { operation, target }) {
   if (sameSession(job, ctx)) return { ok: true };
   const hash = hashPayload({ tool: ctx.tool, args: { project: job.projectId, jobId: job.jobId, cross_session: true } });
   if (!args.cross_session) {
+    recordIsolationViolation('SESSION_SCOPE_DENIED', {
+      tool: ctx.tool,
+      jobId: job.jobId,
+      projectId: job.projectId,
+      sessionId: sessionOf(ctx)
+    });
     audit.record({
       event: 'session.denied',
       tool: ctx.tool,
@@ -1592,10 +1985,18 @@ function authorizeSession(ctx, job, args, { operation, target }) {
       operation,
       target,
       summary: `cross-session read of job ${job.jobId} in ${job.projectId}`,
-      preview: `JOB: ${job.jobId}\nPROJECT: ${job.projectId}\nOWNER SESSION: ${job.hostSessionId || 'local-session'}\nCALLER SESSION: ${sessionOf(ctx)}\nROLE: ${job.role || 'unknown'}\nAGENT: ${job.agentId || 'n/a'}`
+      preview: `JOB: ${job.jobId}\nPROJECT: ${job.projectId}\nOWNER SESSION: ${job.hostSessionId || 'local-session'}\nCALLER SESSION: ${sessionOf(ctx)}\nROLE: ${job.role || 'unknown'}\nAGENT: ${job.agentId || 'n/a'}`,
+      context: {
+        project: job.projectId,
+        agentId: job.agentId || null,
+        role: job.role || null,
+        requestedScope: [`job:${job.jobId}`],
+        whyApprovalRequired: 'Cross-session access crosses session isolation boundaries and requires explicit local human approval.',
+        trustGrant: { applicable: false, status: 'not_applicable', reason: 'Trust Grants never authorize cross-session access.' }
+      }
     }) };
   }
-  const decision = consumeApproval(ctx, args.approval_id, hash);
+  const decision = consumeApproval(ctx, args.approval_id, hash, target);
   if (!decision.ok) return { ok: false, result: errorResult(decision.reason, 'approval') };
   audit.record({ event: 'session.cross_approved', tool: ctx.tool, jobId: job.jobId, projectId: job.projectId });
   return { ok: true };
@@ -1639,14 +2040,21 @@ function toolGetArtifact(ctx, args) {
       content: stdout.content
     });
   }
-  // Artifacts must live under this project's artifact directory.
-  const allowedRoot = artifactsDirFor(project.id);
-  if (!path.resolve(job.artifact).toLowerCase().startsWith(path.resolve(allowedRoot).toLowerCase())) {
+  // Artifacts must live strictly inside this project's canonical artifact directory.
+  const allowedRoot = fs.realpathSync.native(artifactsDirFor(project.id));
+  let resolvedArtifact;
+  try {
+    resolvedArtifact = fs.realpathSync.native(job.artifact);
+  } catch {
+    return errorResult('ARTIFACT_NOT_FOUND', args.jobId);
+  }
+  if (!isInside(allowedRoot, resolvedArtifact)) {
+    recordIsolationViolation('ARTIFACT_OUTSIDE_PROJECT', { projectId: project.id, jobId: args.jobId });
     return errorResult('ARTIFACT_OUTSIDE_PROJECT', args.jobId);
   }
   let buffer;
   try {
-    buffer = fs.readFileSync(job.artifact);
+    buffer = fs.readFileSync(resolvedArtifact);
   } catch {
     return errorResult('ARTIFACT_NOT_FOUND', args.jobId);
   }
@@ -1714,6 +2122,85 @@ function preparePatches(project, patches) {
   return { ok: true, prepared };
 }
 
+function executePreparedPatches({ ctx, project, prepared, target, summary, approvalId = null, authorization = null }) {
+  // First pass: verify every precondition before writing anything. A later file
+  // failing must not leave earlier files applied.
+  const snapshots = [];
+  for (const item of prepared.prepared) {
+    const current = fs.readFileSync(item.realPath);
+    if (sha256(current) !== item.expectedSha256) {
+      audit.record({
+        event: 'write.rejected',
+        tool: ctx.tool,
+        projectId: project.id,
+        approvalId,
+        leaseId: authorization?.leaseId || null,
+        target: item.relative,
+        result: 'precondition_changed',
+        applied: []
+      });
+      return errorResult('PATCH_PRECONDITION_CHANGED', item.relative);
+    }
+    snapshots.push({ item, current });
+  }
+
+  // Reserve the lease apply slot before the write. A failed write still consumes
+  // the slot, so retries cannot exceed the cumulative cap.
+  if (authorization?.leaseId) {
+    const reserved = LEASES.recordUse(authorization.leaseId, { policyVersion: policy.version });
+    if (!reserved.ok) return errorResult(reserved.reason, authorization.leaseId);
+  }
+
+  const applied = [];
+  try {
+    for (const { item } of snapshots) {
+      const temp = `${item.realPath}.chathand-${randomUUID()}.tmp`;
+      fs.writeFileSync(temp, item.updatedBuffer, { mode: 0o600 });
+      fs.renameSync(temp, item.realPath);
+      applied.push({ path: item.relative, bytesBefore: item.bytesBefore, bytesAfter: item.bytesAfter, sha256: item.newSha256 });
+    }
+  } catch (error) {
+    audit.record({
+      event: 'write.partial_failure',
+      tool: ctx.tool,
+      projectId: project.id,
+      approvalId,
+      leaseId: authorization?.leaseId || null,
+      target,
+      error: String(error.message || error).slice(0, 300),
+      applied
+    });
+    return errorResult('PATCH_WRITE_FAILED', error.message);
+  }
+
+  const record = audit.record({
+    event: 'write.applied',
+    tool: ctx.tool,
+    sessionId: ctx.sessionId,
+    requestId: ctx.requestId,
+    projectId: project.id,
+    approvalId,
+    leaseId: authorization?.leaseId || null,
+    authorization: authorization ? authorization.mode : 'manual_approval',
+    decisionId: authorization?.decisionId || null,
+    operation: 'apply_patch',
+    target,
+    summary,
+    result: 'applied',
+    applied
+  });
+  return textResult({
+    status: 'applied',
+    project: project.id,
+    approvalId,
+    authorization: authorization ? authorization.mode : 'manual_approval',
+    leaseId: authorization?.leaseId || null,
+    decisionId: authorization?.decisionId || null,
+    auditId: record.auditId,
+    applied
+  });
+}
+
 function toolApplyPatch(ctx, args) {
   const project = projectFromArgs(args);
   const prepared = preparePatches(project, args.patches);
@@ -1724,42 +2211,77 @@ function toolApplyPatch(ctx, args) {
   const summary = String(args.summary || '').slice(0, 300);
   const approvalPayload = { tool: ctx.tool, args: { project: project.id, summary, patches: args.patches } };
   const hash = hashPayload(approvalPayload);
+  const leaseId = typeof args.lease_id === 'string' && args.lease_id ? args.lease_id : null;
+  if (leaseId && args.approval_id) {
+    return errorResult('AUTHORIZATION_CONFLICT', 'lease_id and approval_id are mutually exclusive');
+  }
+
+  if (leaseId) {
+    for (const item of prepared.prepared) {
+      const rel = String(item.relative || '').replace(/\\/g, '/');
+      if (isProtectedWriteRelative(project, rel)) {
+        return errorResult('PROTECTED_WRITE_PATH_DENIED', rel);
+      }
+    }
+    const facts = {
+      project: { id: project.id, workspace: project.workspace },
+      patches: prepared.prepared.map((item) => ({ relative: item.relative, bytesAfter: item.bytesAfter })),
+      totalBytes: prepared.prepared.reduce((total, item) => total + item.bytesAfter, 0),
+      repo: gitIdentity(project),
+      planHash: hashPayload({
+        project: project.id,
+        patches: prepared.prepared.map((item) => ({
+          relative: item.relative,
+          expectedSha256: item.expectedSha256,
+          newSha256: item.newSha256
+        })),
+        policyVersion: policy.version
+      })
+    };
+    const authorization = authorizeGated({ ctx, operation, facts, leaseId });
+    if (authorization.decision === DECISION.DENY) {
+      return errorResult(authorization.reasonCode, target);
+    }
+    if (authorization.decision === DECISION.ALLOW_SCOPED) {
+      return executePreparedPatches({
+        ctx,
+        project,
+        prepared,
+        target,
+        summary,
+        authorization: {
+          mode: 'scoped_lease',
+          leaseId: authorization.lease.leaseId,
+          decisionId: authorization.decisionId
+        }
+      });
+    }
+    // REQUIRE: fall through to the existing single-use local approval flow.
+  }
 
   if (!args.approval_id) {
-    return requireApproval(ctx, { tool: ctx.tool, args: approvalPayload.args, operation, target, summary });
+    const repo = gitIdentity(project);
+    return requireApproval(ctx, {
+      tool: ctx.tool,
+      args: approvalPayload.args,
+      operation,
+      target,
+      summary,
+      context: {
+        project: project.id,
+        branch: repo?.branch || null,
+        head: repo?.head || null,
+        requestedScope: prepared.prepared.map((item) => item.relative),
+        whyApprovalRequired: 'File write operation (workspace.apply_patch) requires explicit human approval or a verified Tier-2 scoped lease.',
+        trustGrant: { applicable: false, status: 'not_applicable', reason: 'Writer Trust Grants cover agent.run only; workspace.apply_patch uses explicit approval or Tier-2 lease.' }
+      }
+    });
   }
 
-  const decision = consumeApproval(ctx, args.approval_id, hash);
+  const decision = consumeApproval(ctx, args.approval_id, hash, target);
   if (!decision.ok) return errorResult(decision.reason, 'approval');
 
-  const applied = [];
-  for (const item of prepared.prepared) {
-    // Re-verify the precondition immediately before writing (TOCTOU narrowing).
-    const current = fs.readFileSync(item.realPath);
-    if (sha256(current) !== item.expectedSha256) {
-      audit.record({ event: 'write.rejected', tool: ctx.tool, projectId: project.id, approvalId: args.approval_id, target: item.relative, result: 'precondition_changed' });
-      return errorResult('PATCH_PRECONDITION_CHANGED', item.relative);
-    }
-    const temp = `${item.realPath}.chathand-${randomUUID()}.tmp`;
-    fs.writeFileSync(temp, item.updatedBuffer, { mode: 0o600 });
-    fs.renameSync(temp, item.realPath);
-    applied.push({ path: item.relative, bytesBefore: item.bytesBefore, bytesAfter: item.bytesAfter, sha256: item.newSha256 });
-  }
-
-  const record = audit.record({
-    event: 'write.applied',
-    tool: ctx.tool,
-    sessionId: ctx.sessionId,
-    requestId: ctx.requestId,
-    projectId: project.id,
-    approvalId: args.approval_id,
-    operation,
-    target,
-    summary,
-    result: 'applied',
-    applied
-  });
-  return textResult({ status: 'applied', project: project.id, approvalId: args.approval_id, auditId: record.auditId, applied });
+  return executePreparedPatches({ ctx, project, prepared, target, summary, approvalId: args.approval_id });
 }
 
 function toolRunTests(ctx, args) {
@@ -1790,16 +2312,25 @@ function toolRunTests(ctx, args) {
   const hash = hashPayload(approvalPayload);
 
   if (!args.approval_id) {
+    const repo = gitIdentity(project);
     return requireApproval(ctx, {
       tool: ctx.tool,
       args: approvalPayload.args,
       operation: 'run_tests',
       target: relative,
-      summary: `pytest ${relative}${keyword ? ` -k "${keyword}"` : ''}`
+      summary: `pytest ${relative}${keyword ? ` -k "${keyword}"` : ''}`,
+      context: {
+        project: project.id,
+        branch: repo?.branch || null,
+        head: repo?.head || null,
+        requestedScope: [relative],
+        whyApprovalRequired: 'Executing repository tests runs arbitrary project code and requires explicit human approval.',
+        trustGrant: { applicable: false, status: 'not_applicable', reason: 'Trust Grants do not authorize arbitrary test execution.' }
+      }
     });
   }
 
-  const decision = consumeApproval(ctx, args.approval_id, hash);
+  const decision = consumeApproval(ctx, args.approval_id, hash, relative);
   if (!decision.ok) return errorResult(decision.reason, 'approval');
 
   const job = startJob({ project, commandId: 'focused_tests', plan, testLabel: relative, hostSessionId: sessionOf(ctx) });
@@ -1833,17 +2364,128 @@ function toolRunCommand(ctx, args) {
   const approvalPayload = { tool: ctx.tool, args: { project: project.id, commandId } };
   const hash = hashPayload(approvalPayload);
 
+  const facts = {
+    project: { id: project.id, workspace: project.workspace },
+    command: {
+      commandId,
+      executable: plan.command,
+      args: plan.args,
+      expectedArgs: definition.args,
+      cwd: project.workspace,
+      readOnly: definition.readOnly === true,
+      exposed: definition.exposed === true
+    },
+    planHash: hashPayload({
+      commandId,
+      executable: plan.command,
+      args: plan.args,
+      cwd: project.workspace,
+      policyVersion: policy.version
+    })
+  };
+  const authorization = authorizeGated({ ctx, operation: 'run_command', facts });
+
+  if (authorization.decision === DECISION.DENY) {
+    return errorResult(authorization.reasonCode, commandId);
+  }
+
+  if (authorization.decision === DECISION.ALLOW_AUTO && !args.approval_id) {
+    const job = startJob({
+      project,
+      commandId,
+      plan,
+      testLabel: null,
+      hostSessionId: sessionOf(ctx),
+      authorization: { mode: 'auto_tier1', decisionId: authorization.decisionId }
+    });
+    audit.record({
+      event: 'policy.executed',
+      decisionId: authorization.decisionId,
+      tool: ctx.tool,
+      jobId: job.jobId,
+      operation: 'run_command',
+      commandId,
+      result: 'started'
+    });
+    return textResult({
+      status: 'started',
+      project: project.id,
+      jobId: job.jobId,
+      commandId,
+      authorization: 'auto_tier1',
+      decisionId: authorization.decisionId,
+      poll: 'workspace.job_status'
+    }, { readOnly: false });
+  }
+
+  // Approval V2: genuinely confined, allowlisted, fixed-argument, no-shell
+  // read-only inspection commands may execute without repeated manual approval
+  // unless an explicit manual mode override or kill switch is active.
+  const confinementConfig = readConfinementConfig(STATE_DIR, policy, process.env);
+  const commandVerification = verifyConfinedReadOnlyCommand({
+    project,
+    commandId,
+    definition,
+    plan,
+    extraArgs: args.args || [],
+    allowedExeRoots: policy.allowedExeRoots || [],
+    confinementConfig
+  });
+  const capability = classifyCapability(ctx.tool, { commandVerification });
+
+  if (capability.confinedReadOnly && !capability.requiresApproval && !args.approval_id) {
+    const decisionId = randomUUID();
+    const job = startJob({
+      project,
+      commandId,
+      plan,
+      testLabel: null,
+      hostSessionId: sessionOf(ctx),
+      authorization: { mode: 'confined_read_only', decisionId }
+    });
+    audit.record({
+      event: 'confinement.executed',
+      decisionId,
+      tool: ctx.tool,
+      projectId: project.id,
+      sessionId: ctx.sessionId,
+      jobId: job.jobId,
+      operation: 'run_command',
+      commandId,
+      reasonCode: capability.reasonCode,
+      result: 'started'
+    });
+    return textResult({
+      status: 'started',
+      project: project.id,
+      jobId: job.jobId,
+      commandId,
+      authorization: 'confined_read_only',
+      decisionId,
+      poll: 'workspace.job_status'
+    }, { readOnly: true });
+  }
+
   if (!args.approval_id) {
+    const repo = gitIdentity(project);
     return requireApproval(ctx, {
       tool: ctx.tool,
       args: approvalPayload.args,
       operation: 'run_command',
       target: path.basename(plan.command),
-      summary: `${commandId} (${[path.basename(plan.command), ...plan.args].join(' ')})`
+      summary: `${commandId} (${[path.basename(plan.command), ...plan.args].join(' ')})`,
+      context: {
+        project: project.id,
+        branch: repo?.branch || null,
+        head: repo?.head || null,
+        requestedScope: [commandId],
+        whyApprovalRequired: capability.explanation,
+        trustGrant: { applicable: false, status: 'not_applicable', reason: 'Trust Grants apply only to scoped writer agent.run launches.' }
+      }
     });
   }
 
-  const decision = consumeApproval(ctx, args.approval_id, hash);
+  const decision = consumeApproval(ctx, args.approval_id, hash, path.basename(plan.command));
   if (!decision.ok) return errorResult(decision.reason, 'approval');
 
   const job = startJob({ project, commandId, plan, testLabel: null, hostSessionId: sessionOf(ctx) });
@@ -1852,20 +2494,34 @@ function toolRunCommand(ctx, args) {
 
 function toolAgentList(ctx) {
   audit.record({ event: 'tool.invoked', tool: ctx.tool, sessionId: ctx.sessionId, requestId: ctx.requestId, result: 'ok' });
+  const agents = listAgents(AGENTS, { env: buildChildEnv() }).map((agent) => ({
+    ...agent,
+    routingPolicyVersion: ROUTING.manifest?.policyVersion || null,
+    routingValid: ROUTING.ok,
+    routing: Object.fromEntries((agent.modes || []).map((mode) => [mode, routingFor(agent.agentId, mode)]))
+  }));
   return textResult({
     status: 'ok',
     defaultProject: DEFAULT_PROJECT,
+    availability: { source: 'shared-cache', cacheTtlMs: AGENT_CACHE_MS },
+    routing: {
+      policyVersion: ROUTING.manifest?.policyVersion || null,
+      valid: ROUTING.ok,
+      errors: ROUTING.ok ? [] : (ROUTING.errors || []).slice(0, 5),
+      preflight: { passed: ROUTING_PREFLIGHT.passed, verifiedAt: ROUTING_PREFLIGHT.verifiedAt, liveSmoke: ROUTING_PREFLIGHT.liveSmoke },
+      outputTokenCap: 'unsupported'
+    },
     projects: [...PROJECTS.values()].map((project) => ({
       id: project.id,
       enabled: project.enabled,
       allowedAgents: [...project.allowedAgents],
       allowedRoles: [...project.allowedRoles]
     })),
-    agents: listAgents(AGENTS)
+    agents
   });
 }
 
-function toolAgentRun(ctx, args) {
+async function toolAgentRun(ctx, args) {
   const project = projectFromArgs(args);
   const agentId = String(args.agentId || '');
   const agent = AGENTS[agentId];
@@ -1876,8 +2532,21 @@ function toolAgentRun(ctx, args) {
   if (!project.allowedRoles.has(role)) return errorResult('ROLE_NOT_ALLOWED_FOR_PROJECT', role);
   if (!agent.modes?.[role]) return errorResult('ROLE_NOT_SUPPORTED_BY_AGENT', `${agentId}:${role}`);
 
-  const availability = verifyAgent(agentId, agent);
-  if (!availability.available) return errorResult('AGENT_UNAVAILABLE', availability.reason || 'unavailable');
+  const grantId = typeof args.trust_grant_id === 'string' && args.trust_grant_id ? args.trust_grant_id : null;
+  if (grantId && args.approval_id) {
+    audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: 'AUTHORIZATION_CONFLICT', result: 'denied' });
+    return errorResult('AUTHORIZATION_CONFLICT', 'trust_grant_id and approval_id are mutually exclusive');
+  }
+  if (grantId && !/^[a-f0-9-]{36}$/.test(grantId)) {
+    audit.record({ event: 'trust_grant.denied', grantId: String(grantId).slice(0, 80), projectId: project.id, agentId, role, reason: 'GRANT_NOT_FOUND', result: 'denied' });
+    return errorResult('TRUST_GRANT_DENIED', 'GRANT_NOT_FOUND');
+  }
+  // read_only grants are disabled until read confinement exists. Manual
+  // read_only runs still require the normal human approval path below.
+  if (grantId && role === 'read_only') {
+    audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: 'GRANT_READ_ONLY_DISABLED', result: 'denied' });
+    return errorResult('TRUST_GRANT_DENIED', 'GRANT_READ_ONLY_DISABLED');
+  }
 
   const cwdInput = typeof args.cwd === 'string' && args.cwd ? args.cwd : '.';
   const cwdResolved = resolveUserPath(project, cwdInput);
@@ -1907,7 +2576,25 @@ function toolAgentRun(ctx, args) {
   if (!prompt.trim() || prompt.length > 20000 || prompt.includes('\u0000')) {
     return errorResult('PROMPT_REJECTED', 'prompt must be 1-20000 characters');
   }
+  // A prompt is appended to argv bare. Anything that looks like a CLI flag could
+  // change how the agent CLI parses the command line (for example --model=...),
+  // so a flag-shaped prompt is refused outright.
+  if (/^\s*-{1,2}[A-Za-z]/.test(prompt)) {
+    return errorResult('PROMPT_REJECTED', 'prompt must not start with a CLI flag');
+  }
   const taskId = String(args.taskId || `task-${sha256(Buffer.from(`${agentId}|${role}|${prompt}|${args.cwd || '.'}`)).slice(0, 12)}`);
+  if (args.taskTitle !== undefined && args.taskTitle !== null && typeof args.taskTitle !== 'string') {
+    return errorResult('TASK_TITLE_REJECTED', 'taskTitle must be a string');
+  }
+  const taskTitleRaw = typeof args.taskTitle === 'string' ? args.taskTitle.trim() : '';
+  if (taskTitleRaw.length > 120
+      || /[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069]/.test(taskTitleRaw)) {
+    return errorResult('TASK_TITLE_REJECTED', 'taskTitle must be 0-120 printable characters without control/bidi marks');
+  }
+  if (taskTitleRaw && detectSensitive(taskTitleRaw)) {
+    return errorResult('TASK_TITLE_REJECTED', 'taskTitle must not contain credential-shaped text');
+  }
+  const taskTitle = taskTitleRaw || null;
   const timeoutSec = Math.max(10, Math.min(Number(args.timeoutSec) || 600, LIMITS.maxAgentSeconds));
   let plan;
   try {
@@ -1917,31 +2604,169 @@ function toolAgentRun(ctx, args) {
   }
   plan.timeoutMs = Math.min(plan.timeoutMs, timeoutSec * 1000);
 
+  // Routing is proven before an approval is ever requested: a launch that would
+  // inherit a library default (or drift from the manifest) must not produce a
+  // misleading approval.
+  if (!ROUTING.ok) {
+    audit.record({ event: 'agent.routing_invalid', agentId, role, errors: (ROUTING.errors || []).slice(0, 5), result: 'denied' });
+    return errorResult('MODEL_CONFIG_INVALID', (ROUTING.errors || [])[0] || 'routing manifest invalid');
+  }
+  const routingCheck = checkRouting(ROUTING.manifest, agentId, role, plan.args, AGENTS[agentId]?.modes?.[role]?.args || []);
+  if (!routingCheck.ok) {
+    audit.record({ event: 'agent.routing_denied', agentId, role, code: routingCheck.code, detail: routingCheck.detail, result: 'denied' });
+    return errorResult(routingCheck.code, routingCheck.detail);
+  }
+
+  // Live availability is proven before an approval is requested or consumed.
+  // It runs after cheap argument/routing validation so an invalid call cannot
+  // make the gateway spend a probe timeout. A failure is audited and creates
+  // no approval, job, or process.
+  // The approval-request path may use the 5 s shared cache; the execute path
+  // (approval_id present) always forces a live probe. This keeps an unapproved
+  // caller from spawning a CLI per request while still failing closed at the
+  // point where a job can actually start.
+  const availability = verifyAgent(agentId, agent, { env: buildChildEnv(), force: Boolean(args.approval_id) || Boolean(grantId) });
+  if (!availability.available) {
+    audit.record({
+      event: 'agent.unavailable',
+      tool: ctx.tool,
+      sessionId: ctx.sessionId,
+      requestId: ctx.requestId,
+      agentId,
+      role,
+      status: availability.status,
+      reason: availability.reason,
+      checkedAt: availability.probe?.checkedAt || null,
+      cached: availability.probe?.cached ?? null,
+      exitCode: availability.probe?.exitCode ?? null,
+      timedOut: availability.probe?.timedOut ?? null,
+      result: 'denied'
+    });
+    const meta = [
+      availability.status,
+      availability.probe?.checkedAt ? `checkedAt=${availability.probe.checkedAt}` : null,
+      availability.probe?.cached ? 'cached' : 'live'
+    ].filter(Boolean).join(', ');
+    return errorResult('AGENT_UNAVAILABLE', `${availability.reason || 'unavailable'} (${meta})`);
+  }
+
   const cwdRelative = path.relative(project.workspace, cwdResolved.realPath).replace(/\\/g, '/') || '.';
+  const target = `${project.id}:${agentId}:${cwdRelative}`;
   const approvalPayload = {
     tool: ctx.tool,
     args: { project: project.id, agentId, taskId, prompt, cwd: cwdRelative, role, scope, timeoutSec }
   };
+  if (taskTitle) approvalPayload.args.taskTitle = taskTitle;
   const hash = hashPayload(approvalPayload);
 
-  if (!args.approval_id) {
+  let trustGrant = null;
+  let trustFacts = null;
+  let grantBinding = null;
+  if (grantId) {
+    grantBinding = currentGrantBinding(agentId, role);
+    if (!grantBinding.ok) {
+      audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: grantBinding.reason, result: 'denied' });
+      return errorResult('TRUST_GRANT_DENIED', grantBinding.reason);
+    }
+    const repo = gitIdentity(project);
+    if (!repo) {
+      audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: 'GRANT_REPO_UNAVAILABLE', result: 'denied' });
+      return errorResult('TRUST_GRANT_DENIED', 'GRANT_REPO_UNAVAILABLE');
+    }
+    trustFacts = {
+      projectId: project.id,
+      workspaceRealPath: repo.workspaceRealPath,
+      branch: repo.branch,
+      head: repo.head,
+      agentId,
+      role,
+      operation: 'agent.run',
+      scope,
+      cwd: cwdRelative,
+      timeoutSec,
+      policyVersion: policy.version,
+      agentFingerprint: grantBinding.agentFingerprint,
+      routingFingerprint: grantBinding.routingFingerprint,
+      routingPolicyVersion: grantBinding.routingPolicyVersion,
+      protectedWriteMatcher: (rel) => isProtectedWriteRelative(project, rel)
+    };
+    let verified;
+    try {
+      verified = TRUST_GRANTS.verify(grantId, trustFacts);
+    } catch (error) {
+      verified = { ok: false, reason: `GRANT_VERIFY_FAILED:${error.code || error.message}` };
+    }
+    if (!verified.ok) {
+      audit.record({
+        event: 'trust_grant.denied',
+        grantId,
+        projectId: project.id,
+        agentId,
+        role,
+        scope,
+        reason: verified.reason,
+        result: 'denied'
+      });
+      return errorResult('TRUST_GRANT_DENIED', verified.reason);
+    }
+    trustGrant = verified.grant;
+  }
+
+  if (!args.approval_id && !grantId) {
+    const repo = gitIdentity(project);
+    const capability = classifyCapability(ctx.tool, { role });
     return requireApproval(ctx, {
       tool: ctx.tool,
       args: approvalPayload.args,
       operation: 'agent_run',
-      target: `${project.id}:${agentId}:${cwdRelative}`,
-      summary: `${agentId} (${role}) in ${project.id}@${cwdRelative}${scope.length ? ` scope=${scope.join(',')}` : ''}`,
-      preview: `AGENT: ${agentId}\nROLE: ${role}\nCWD: ${cwdRelative}\nSCOPE: ${scope.length ? scope.join(', ') : '(read-only, no writes)'}\n\nPROMPT (complete):\n${prompt}`
+      target,
+      summary: `${agentId} (${role}) in ${project.id}@${cwdRelative}${scope.length ? ` scope=${scope.join(',')}` : ''}${taskTitle ? ` title=${taskTitle}` : ''}`,
+      preview: `AGENT: ${agentId}\nROLE: ${role}${taskTitle ? `\nTITLE: ${taskTitle}` : ''}\nCWD: ${cwdRelative}\nSCOPE: ${scope.length ? scope.join(', ') : '(read-only, no writes)'}\n\nPROMPT (complete):\n${prompt}`,
+      context: {
+        project: project.id,
+        agentId,
+        role,
+        branch: repo?.branch || null,
+        head: repo?.head || null,
+        requestedScope: role === 'writer' ? scope : [`cwd:${cwdRelative}`],
+        whyApprovalRequired: capability.explanation,
+        trustGrant: role === 'writer'
+          ? {
+              applicable: Boolean(repo),
+              status: repo ? 'eligible_if_owner_creates_grant' : 'unavailable_non_git_repo',
+              reason: repo
+                ? 'Owner may mint a branch/HEAD/scope-bound Writer Trust Grant locally via gateway/trust-grant.mjs.'
+                : 'Workspace is not a Git repository; branch/HEAD-bound Writer Trust Grants require a Git repository.'
+            }
+          : {
+              applicable: false,
+              status: 'disabled_for_read_only',
+              reason: 'read_only Trust Grants are disabled until OS-enforced write/shell confinement exists for external CLI agents.'
+            }
+      }
     });
   }
 
-  const decision = consumeApproval(ctx, args.approval_id, hash);
-  if (!decision.ok) return errorResult(decision.reason, 'approval');
-
-  const recheck = verifyAgent(agentId, agent);
-  if (!recheck.available) return errorResult('AGENT_UNAVAILABLE', recheck.reason || 'unavailable');
+  // Cheap non-consuming check before the O(files) workspace snapshot. A bogus,
+  // expired or replayed approval is rejected without walking the workspace.
+  if (!grantId) {
+    const preview = approvals.validate(args.approval_id, hash, { target });
+    if (!preview.ok) {
+      audit.record({
+        event: 'approval.decision',
+        tool: ctx.tool,
+        sessionId: ctx.sessionId,
+        requestId: ctx.requestId,
+        approvalId: args.approval_id,
+        decision: preview.reason,
+        result: 'blocked'
+      });
+      return errorResult(preview.reason, 'approval');
+    }
+  }
 
   const jobId = randomUUID();
+  let lockHeld = false;
   if (role === 'writer') {
     const lock = LOCKS.acquire({ projectId: project.id, jobId, agentId, scope, pid: process.pid });
     if (!lock.ok) {
@@ -1956,7 +2781,125 @@ function toolAgentRun(ctx, args) {
       });
       return errorResult('WRITER_LOCK_CONFLICT', `scope held by job ${lock.conflict?.jobId || 'unknown'}`);
     }
+    lockHeld = true;
     audit.record({ event: 'agent.lock_acquired', projectId: project.id, agentId, jobId, scope, result: 'ok' });
+  }
+
+  // Snapshot before consuming the single-use approval. The scan can fail or take
+  // time; doing it first means a failure leaves the approval approved instead of
+  // burning it with no job (the 2026-11-18 incident did exactly that when the
+  // scan walked ~97k venv/clients files and the caller timed out). Writers hold
+  // the lock across the scan so a competing final write is not blamed on this job.
+  let preparedManifest;
+  try {
+    preparedManifest = snapshotWorkspace(project, { skipDirs: SNAPSHOT_SKIP_DIRS });
+  } catch (error) {
+    if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+    audit.record({
+      event: 'agent.snapshot_failed',
+      projectId: project.id,
+      agentId,
+      error: String(error.message || error).slice(0, 300),
+      result: 'refused'
+    });
+    return errorResult('SNAPSHOT_FAILED', String(error.message || error));
+  }
+
+  let authorization = 'approval';
+  if (grantId) {
+    // Refuse to start if the granted scope already contains a hard-denied file
+    // (for example a previously created nested .claude/config path). The job
+    // would otherwise run with that authority present even before any change.
+    const existingHardDenied = [...preparedManifest.manifest.keys()]
+      .filter((rel) => isInScope(rel, scope) && isGrantHardDenied(rel, { workspaceRealPath: project.workspace }));
+    if (existingHardDenied.length > 0) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      audit.record({
+        event: 'trust_grant.denied',
+        grantId,
+        projectId: project.id,
+        agentId,
+        role,
+        scope,
+        reason: 'GRANT_SCOPE_HARD_DENIED',
+        existingHardDenied: existingHardDenied.slice(0, 50),
+        result: 'denied'
+      });
+      return errorResult('TRUST_GRANT_DENIED', 'GRANT_SCOPE_HARD_DENIED');
+    }
+    // Re-read branch/HEAD and agent/routing bindings immediately before the
+    // consuming use. The snapshot can take seconds; a checkout/commit, registry
+    // edit or routing edit during it must not be authorized by stale facts.
+    const fresh = gitIdentity(project);
+    if (!fresh) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: 'GRANT_REPO_UNAVAILABLE', result: 'denied' });
+      return errorResult('TRUST_GRANT_DENIED', 'GRANT_REPO_UNAVAILABLE');
+    }
+    grantBinding = currentGrantBinding(agentId, role);
+    if (!grantBinding.ok) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      audit.record({ event: 'trust_grant.denied', grantId, projectId: project.id, agentId, role, reason: grantBinding.reason, result: 'denied' });
+      return errorResult('TRUST_GRANT_DENIED', grantBinding.reason);
+    }
+    trustFacts = {
+      ...trustFacts,
+      workspaceRealPath: fresh.workspaceRealPath,
+      branch: fresh.branch,
+      head: fresh.head,
+      agentFingerprint: grantBinding.agentFingerprint,
+      routingFingerprint: grantBinding.routingFingerprint,
+      routingPolicyVersion: grantBinding.routingPolicyVersion,
+      jobId
+    };
+    let used;
+    try {
+      used = await TRUST_GRANTS.use(grantId, trustFacts);
+    } catch (error) {
+      used = { ok: false, reason: `GRANT_USE_FAILED:${error.code || error.message}` };
+    }
+    if (!used.ok) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      audit.record({
+        event: 'trust_grant.denied',
+        grantId,
+        projectId: project.id,
+        agentId,
+        role,
+        scope,
+        reason: used.reason,
+        result: 'denied'
+      });
+      return errorResult('TRUST_GRANT_DENIED', used.reason);
+    }
+    trustGrant = used.grant;
+    authorization = 'trust_grant';
+    // The store already emitted the required trust_grant.used audit before the
+    // use was consumed. Re-read the same facts once more at the spawn boundary.
+    const spawnRepo = gitIdentity(project);
+    const spawnBinding = currentGrantBinding(agentId, role);
+    const drift = grantBindingDrift(trustGrant, spawnRepo, spawnBinding);
+    if (drift) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      audit.record({
+        event: 'trust_grant.denied',
+        grantId,
+        projectId: project.id,
+        agentId,
+        role,
+        scope,
+        reason: drift,
+        consumed: true,
+        result: 'denied'
+      });
+      return errorResult('TRUST_GRANT_DENIED', drift);
+    }
+  } else {
+    const decision = consumeApproval(ctx, args.approval_id, hash, target);
+    if (!decision.ok) {
+      if (lockHeld) { try { LOCKS.release(project.id, jobId); } catch { /* noop */ } }
+      return errorResult(decision.reason, 'approval');
+    }
   }
 
   try {
@@ -1965,14 +2908,18 @@ function toolAgentRun(ctx, args) {
       project,
       agentId,
       taskId,
+      taskTitle,
       prompt,
       cwd: cwdResolved.realPath,
       role,
       scope,
-      approvalId: args.approval_id,
+      approvalId: args.approval_id || null,
+      trustGrantId: trustGrant?.grantId || null,
+      authorization,
       plan,
       timeoutMs: plan.timeoutMs,
-      ctx
+      ctx,
+      manifest: preparedManifest
     });
     return textResult({
       status: 'started',
@@ -1980,15 +2927,24 @@ function toolAgentRun(ctx, args) {
       jobId: job.jobId,
       agentId,
       taskId,
+      taskTitle,
       role,
       scope,
       cwd: cwdRelative,
-      approvalId: args.approval_id,
+      approvalId: args.approval_id || null,
+      authorization,
+      trustGrantRef: trustGrant ? grantReference(trustGrant.grantId) : null,
       sessionId: sessionOf(ctx),
       lifecycle: 'running',
       // Chat_GPT decides whether to wait. jobs.wait is optional and bounded.
       poll: 'jobs.wait',
-      alternatives: ['jobs.wait', 'jobs.get_result', 'workspace.job_status']
+      alternatives: ['jobs.wait', 'jobs.get_result', 'workspace.job_status'],
+      resultPlan: {
+        waitTool: 'jobs.wait',
+        resultTool: 'jobs.get_result',
+        ackTool: 'jobs.ack_result',
+        note: 'Call jobs.wait or jobs.get_result before reporting the task as finished. Acknowledge only after the user has seen the result.'
+      }
     }, { readOnly: false });
   } catch (error) {
     if (role === 'writer') {
@@ -2008,6 +2964,11 @@ async function toolAgentCancel(ctx, args) {
   if (!ACTIVE_STATUSES.has(job.status)) {
     return errorResult('JOB_NOT_RUNNING', job.status);
   }
+  const session = authorizeSession(ctx, job, args, {
+    operation: 'agent_cancel_cross_session',
+    target: `${project.id}:${job.jobId}`
+  });
+  if (!session.ok) return session.result;
   STORE.update(job.jobId, project.id, {
     cancelled: true,
     cancelRequestedAt: new Date().toISOString()
@@ -2052,10 +3013,17 @@ function jobSummary(job) {
     kind: job.kind || 'command',
     agentId: job.agentId || null,
     taskId: job.taskId || null,
+    taskTitle: job.taskTitle || null,
     role: job.role || null,
+    authorization: job.authorization || 'approval',
+    trustGrantRef: job.trustGrantRef || null,
     status: job.status,
     lifecycle: lifecycleOf(job),
+    resultAvailable: Boolean(job.result && job.result.state),
     resultState: (job.result && job.result.state) || null,
+    resultId: (job.result && job.result.resultId) || job.resultId || null,
+    retrievedAt: (job.result && job.result.retrievedAt) || null,
+    acknowledgedAt: (job.result && job.result.acknowledgedAt) || null,
     terminal: TERMINAL_STATUSES.has(job.status) || ['passed', 'failed'].includes(job.status),
     exitCode: job.exitCode ?? null,
     error: job.error || null,
@@ -2067,7 +3035,6 @@ function jobSummary(job) {
     durationMs: job.durationMs ?? null,
     stdoutBytes: job.stdoutBytes ?? null,
     stderrBytes: job.stderrBytes ?? null,
-    resultId: job.resultId || null,
     sessionId: job.hostSessionId || 'local-session',
     sessionSource: job.sessionSource || 'host'
   };
@@ -2079,7 +3046,24 @@ function toolJobsList(ctx, args) {
   const limit = Math.max(1, Math.min(Number(args.limit) || 20, 50));
   let records = STORE.list([project.id]).filter((job) => job.projectId === project.id);
   if (scope === 'session') records = records.filter((job) => sameSession(job, ctx));
-  if (typeof args.status === 'string' && args.status) records = records.filter((job) => job.status === args.status);
+  if (typeof args.agentId === 'string' && args.agentId) {
+    records = records.filter((job) => job.agentId === args.agentId);
+  }
+  if (typeof args.status === 'string' && args.status) {
+    if (args.status === 'succeeded') {
+      records = records.filter((job) => job.status === 'completed' || job.status === 'passed');
+    } else {
+      records = records.filter((job) => job.status === args.status);
+    }
+  }
+  const pendingResults = records.filter((job) => job.result && job.result.state && job.result.state !== 'acknowledged').length;
+  if (typeof args.resultState === 'string' && args.resultState) {
+    records = records.filter((job) => (job.result && job.result.state) === args.resultState);
+  }
+  if (args.unacknowledged === true) {
+    records = records.filter((job) => (TERMINAL_STATUSES.has(job.status) || ['passed', 'failed'].includes(job.status))
+      && job.result && job.result.state && job.result.state !== 'acknowledged');
+  }
   const items = records.slice(0, limit).map(jobSummary);
   audit.record({
     event: 'tool.invoked',
@@ -2097,6 +3081,7 @@ function toolJobsList(ctx, args) {
     scope,
     sessionId: sessionOf(ctx),
     count: items.length,
+    pendingResults,
     truncated: records.length > items.length,
     jobs: items
   });
@@ -2129,11 +3114,19 @@ function deliveryPayload(job, { stream = 'stdout', offsetBytes = 0, maxBytes = 0
     status: 'ok',
     job: jobSummary(job),
     resultId: result ? result.resultId : null,
+    resultAvailable: Boolean(result),
     artifacts: result
       ? { withheld: result.artifacts.withheld, truncated: result.artifacts.truncated, stdout: result.artifacts.stdout, stderr: result.artifacts.stderr }
       : { withheld, truncated: Boolean(job.truncated), stdout: null, stderr: null },
     delivery: result ? result.delivery : null,
     streams,
+    next: result
+      ? {
+          resultTool: 'jobs.get_result',
+          ackTool: !result.delivery?.acknowledgedAt ? 'jobs.ack_result' : null,
+          note: 'Present the result to the user before acknowledging. Retrieval is not acknowledgement.'
+        }
+      : { resultTool: null, ackTool: null, note: 'No result envelope is available for this job kind.' },
     deliveryNote: 'retrieved means the MCP host requested the bytes. It does not prove a human read them; jobs.ack_result records acknowledgement separately.'
   };
 }
@@ -2191,8 +3184,15 @@ async function toolJobsWait(ctx, args) {
       job: jobSummary(current),
       waitedMs: waitMs,
       retryAfterMs: 2000,
+      next: { waitTool: 'jobs.wait', resultTool: 'jobs.get_result', note: 'Call jobs.wait again or jobs.get_result later; do not report completion yet.' },
       hostTimeoutHint: `Do not wait longer than ${RELAY.waitMaxMs} ms in one tool call. Call jobs.wait again, or use a scheduled follow-up, or jobs.get_result later.`
     });
+  }
+
+  // A terminal agent job must have a collected result envelope. Do not report an
+  // empty completed result as success; get_result already fails closed here.
+  if (current.kind === 'agent' && !STORE.getResult(current.jobId, project.id)) {
+    return errorResult('RESULT_NOT_AVAILABLE', current.status);
   }
 
   recordRetrieval(current, project.id, sessionOf(ctx));
@@ -2210,7 +3210,6 @@ function toolJobsGetResult(ctx, args) {
 
   const result = STORE.getResult(job.jobId, project.id);
   if (!result) return errorResult('RESULT_NOT_AVAILABLE', job.status);
-
   recordRetrieval(job, project.id, sessionOf(ctx));
   const refreshed = STORE.get(job.jobId, project.id) || job;
   const payload = deliveryPayload(refreshed, {
@@ -2237,6 +3236,42 @@ function toolJobsAckResult(ctx, args) {
   if (!session.ok) return session.result;
   if (ACTIVE_STATUSES.has(job.status)) return errorResult('RESULT_NOT_AVAILABLE', job.status);
 
+  const existing = STORE.getResult(job.jobId, project.id);
+  if (!existing) return errorResult('RESULT_NOT_AVAILABLE', job.status);
+
+  // Never acknowledge an unread result. Retrieval via jobs.wait or jobs.get_result
+  // must happen before acknowledgement.
+  if (!existing.delivery?.retrievedAt && !existing.delivery?.acknowledgedAt) {
+    audit.record({
+      event: 'result.ack_denied',
+      jobId: job.jobId,
+      projectId: project.id,
+      sessionId: ctx.sessionId,
+      reason: 'RESULT_NOT_RETRIEVED'
+    });
+    return errorResult('RESULT_NOT_RETRIEVED', 'Retrieve the result with jobs.wait or jobs.get_result before acknowledging.');
+  }
+
+  // Idempotent: if already acknowledged, preserve the original timestamp and note.
+  if (existing.delivery?.acknowledgedAt) {
+    audit.record({
+      event: 'result.acknowledged',
+      jobId: job.jobId,
+      projectId: project.id,
+      sessionId: ctx.sessionId,
+      duplicate: true,
+      result: 'ok'
+    });
+    const refreshed = STORE.get(job.jobId, project.id) || job;
+    return textResult({
+      status: 'acknowledged',
+      alreadyAcknowledged: true,
+      job: jobSummary(refreshed),
+      acknowledgedAt: existing.delivery.acknowledgedAt,
+      note: 'acknowledged means a caller declared the user has seen the result. It is recorded, never inferred.'
+    });
+  }
+
   const result = STORE.markAcknowledged(job.jobId, project.id, sessionOf(ctx));
   if (!result) return errorResult('RESULT_NOT_AVAILABLE', job.status);
   STORE.update(job.jobId, project.id, {
@@ -2253,11 +3288,13 @@ function toolJobsAckResult(ctx, args) {
     jobId: job.jobId,
     projectId: project.id,
     sessionId: ctx.sessionId,
+    duplicate: false,
     result: 'ok'
   });
   const refreshed = STORE.get(job.jobId, project.id) || job;
   return textResult({
     status: 'acknowledged',
+    alreadyAcknowledged: false,
     job: jobSummary(refreshed),
     acknowledgedAt: result.delivery.acknowledgedAt,
     note: 'acknowledged means a caller declared the user has seen the result. It is recorded, never inferred.'
@@ -2279,6 +3316,27 @@ const monitor = createMonitor({
   queuedGraceMs: RELAY.queuedGraceMs,
   log: (message) => audit.record({ event: 'monitor.log', message: String(message).slice(0, 300) })
 });
+
+const agentMonitor = createAgentMonitorManager({
+  sessionId: INSTANCE_ID,
+  stateDir: STATE_DIR,
+  scriptPath: MONITOR.scriptPath,
+  launcherPath: MONITOR.launcherPath,
+  artifactRoot: path.join(STORE.artifactsRoot, DEFAULT_PROJECT),
+  agents: MONITOR.agents,
+  idleGraceMs: MONITOR.idleGraceMs,
+  pollSeconds: MONITOR.pollSeconds,
+  maxRelaunchAttempts: MONITOR.maxRelaunchAttempts,
+  enabled: MONITOR.enabled,
+  disabledReason: MONITOR.disabledReason || null,
+  adapter: createWindowsMonitorAdapter(),
+  store: STORE,
+  projectIds: () => [...PROJECTS.keys()],
+  audit: (entry) => audit.record(entry)
+});
+if (MONITOR.disabledReason) {
+  audit.record({ event: 'monitor.disabled', reason: MONITOR.disabledReason });
+}
 
 async function dispatch(ctx) {
   switch (ctx.tool) {
@@ -2312,19 +3370,27 @@ function send(message) {
 }
 
 async function handle(message) {
-  if (!message || message.jsonrpc !== '2.0') return;
-  const { id, method, params } = message;
+  const classified = classifyJsonRpcMessage(message);
+  if (classified.kind === 'invalid') return;
 
-  if (method === 'notifications/initialized' || method === 'notifications/cancelled') return;
-  if (id === undefined || id === null) return; // other notifications: no response
+  if (classified.kind === 'notification') {
+    const sessionId = classified.params?._meta?.['openai/session'] || classified.params?._meta?.sessionId || null;
+    CATALOG.handleNotification(classified.method, classified.params, { sessionId });
+    return;
+  }
 
+  const { id, method, params } = classified;
   const reply = (result) => send({ jsonrpc: '2.0', id, result });
   const fail = (code, text) => send({ jsonrpc: '2.0', id, error: { code, message: text } });
 
   if (method === 'initialize') {
+    const init = CATALOG.recordInitialize({
+      requestedProtocolVersion: params?.protocolVersion || '2025-06-18',
+      sessionId: params?._meta?.['openai/session'] || params?._meta?.sessionId || null
+    });
     return reply({
-      protocolVersion: params?.protocolVersion || '2025-06-18',
-      capabilities: { tools: { listChanged: false } },
+      protocolVersion: init.protocolVersion,
+      capabilities: init.capabilities,
       serverInfo: SERVER_INFO,
       instructions: INSTRUCTIONS
     });
@@ -2332,25 +3398,51 @@ async function handle(message) {
 
   if (method === 'ping') return reply({});
 
-  if (method === 'tools/list') return reply({ tools: TOOLS });
+  if (method === 'tools/list') {
+    const sessionId = params?._meta?.['openai/session'] || params?._meta?.sessionId || null;
+    return reply({ tools: CATALOG.listTools({ sessionId }) });
+  }
 
   if (method === 'tools/call') {
     const name = params?.name;
-    if (!TOOL_NAMES.has(name)) {
+    if (!CATALOG.hasTool(name)) {
       audit.record({ event: 'tool.denied', tool: String(name), reason: 'TOOL_NOT_ALLOWED', result: 'denied' });
       return fail(-32601, `Tool not allowed: ${name}`);
+    }
+    const capability = classifyCapability(name, { role: params?.arguments?.role });
+    if (!capability.allowed && capability.reasonCode === 'CAPABILITY_UNKNOWN') {
+      audit.record({ event: 'tool.denied', tool: String(name), reason: 'CAPABILITY_UNKNOWN', result: 'denied' });
+      return fail(-32601, `Capability denied: ${name}`);
     }
     const ctx = {
       tool: name,
       args: params?.arguments && typeof params.arguments === 'object' ? params.arguments : {},
       sessionId: params?._meta?.['openai/session'] || params?._meta?.sessionId || null,
-      requestId: params?._meta?.['openai/request_id'] || null
+      requestId: params?._meta?.['openai/request_id'] || null,
+      rpcId: id
     };
+    if (CATALOG.isCancelled(id)) {
+      CATALOG.clearCancelled(id);
+      audit.record({ event: 'tool.cancelled', tool: name, sessionId: ctx.sessionId, rpcId: String(id), result: 'cancelled' });
+      return fail(-32800, 'Request cancelled');
+    }
     try {
       const result = await dispatch(ctx);
+      if (result?.isError && ['PATH_OUTSIDE_WORKSPACE', 'PATH_TRAVERSAL_SEGMENT', 'PATH_REPARSE_ESCAPE', 'PATH_UNC_DENIED', 'PATH_DEVICE_NAMESPACE', 'PROJECT_NOT_FOUND', 'PROJECT_DISABLED'].includes(result?.structuredContent?.code)) {
+        recordIsolationViolation(result.structuredContent.code, {
+          tool: name,
+          projectId: ctx.args?.project || DEFAULT_PROJECT,
+          sessionId: sessionOf(ctx)
+        });
+      }
       const { _readOnly, ...payload } = result;
       return reply(payload);
     } catch (error) {
+      if (error && ['PROJECT_NOT_FOUND', 'PROJECT_DISABLED'].includes(error.code)) {
+        recordIsolationViolation(error.code, { tool: name, projectId: String(error.detail || ''), sessionId: sessionOf(ctx) });
+        const { _readOnly, ...payload } = errorResult(error.code, String(error.detail || ''));
+        return reply(payload);
+      }
       audit.record({ event: 'tool.error', tool: name, sessionId: ctx.sessionId, error: String(error.message || error).slice(0, 300), result: 'error' });
       return reply({
         content: [{ type: 'text', text: JSON.stringify({ status: 'error', code: 'INTERNAL_ERROR' }) }],
@@ -2391,11 +3483,32 @@ process.stdin.on('data', (chunk) => {
   }
 });
 
-process.stdin.on('end', () => process.exit(0));
+let shuttingDown = false;
+async function shutdownGateway(reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try { await agentMonitor.shutdown(); } catch { /* never block shutdown */ }
+  try { monitor.stop(); } catch { /* noop */ }
+  audit.record({ event: 'server.shutdown', reason, monitor: agentMonitor.stats() });
+}
+
+process.stdin.on('end', async () => { await shutdownGateway('stdin_end'); process.exit(0); });
+
+process.on('SIGINT', () => { shutdownGateway('sigint').finally(() => process.exit(0)); });
+process.on('SIGTERM', () => { shutdownGateway('sigterm').finally(() => process.exit(0)); });
+process.on('exit', () => {
+  try { agentMonitor.shutdownSync(); } catch { /* noop */ }
+  try { monitor.stop(); } catch { /* noop */ }
+});
 
 // Adopt (never kill) jobs left by a previous instance, then start observing.
 const adopted = adoptJobsOnStartup();
 monitor.start();
+try {
+  agentMonitor.start();
+} catch (error) {
+  audit.record({ event: 'monitor.start_failed', error: String(error.message || error).slice(0, 300) });
+}
 
 audit.record({
   event: 'server.started',
