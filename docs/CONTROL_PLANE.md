@@ -106,7 +106,7 @@ audited.
 
 1. The MCP caller requests a write/execution. Nothing changes.
 2. The response contains `status: approval_required`, an `approvalId`, the exact
-   target, the summary, a payload hash, and expiry (default 300 s).
+   target, the summary, a payload hash, and expiry (default 1800 s; hard max 3600 s).
 3. A human runs `node gateway/approve.mjs <id> --approve` locally and types
    `APPROVE` (or uses the explicit flag in a trusted local script).
 4. The caller repeats the **identical** call with `approval_id`.
@@ -193,7 +193,7 @@ ChatGPT: same call + approval_id=<uuid>
 Plane:   status=applied, auditId=..., applied=[{path, sha256}]
 ```
 
-Replay returns `APPROVAL_NOT_APPROVED:consumed` or `PATCH_PRECONDITION_FAILED`.
+Replay returns `APPROVAL_ALREADY_CONSUMED` (or `APPROVAL_EXPIRED` if the approval was approved but never consumed before expiry), or `PATCH_PRECONDITION_FAILED`. Pending calls return `APPROVAL_PENDING`; altered payloads return `APPROVAL_PAYLOAD_MISMATCH`; altered targets return `APPROVAL_TARGET_MISMATCH`.
 
 ## Known limits
 
@@ -217,3 +217,30 @@ Replay returns `APPROVAL_NOT_APPROVED:consumed` or `PATCH_PRECONDITION_FAILED`.
 - `evidence/v4-eims-readonly-smoke.json` — 10 checks, real EIMS, untouched.
 - `evidence/v4-chatgpt-e2e.json` — A–E from a live ChatGPT conversation.
 - `evidence/v4-host-onboarding.json` — tunnel/account/tunnel-client facts.
+
+## 2026-12-04 — Chat_HAND v7 Architecture, Diagnostics & 1st_Tour Integration
+
+### 10-Component Separation of Responsibilities
+
+1. **MCP Server (`gateway/control-plane.mjs`, `gateway/lib/mcp-catalog.mjs`)**: JSON-RPC 2.0 stdio transport, truthful `capabilities.tools.listChanged: false` for the immutable 18-tool allowlist, canonical SHA-256 `catalogHash`, request/notification separation, and cancellation tracking.
+2. **Tunnel (`scripts/Eims-Tunnel.ps1`)**: External `tunnel-client` (`v0.0.21`) loopback health probe (`health.url`), strictly separated from MCP server and host catalog state.
+3. **Control Plane (`gateway/control-plane.mjs`)**: Workspace inspection, diff/read/search, structured error codes (`PROJECT_NOT_FOUND`, `PROJECT_DISABLED`, `not_a_git_repo`) eliminating opaque `INTERNAL_ERROR` crashes.
+4. **Project Registry (`gateway/lib/profiles.mjs`, `gateway/projects/*.json`)**: Per-project canonical roots (`eims` default preserved; `1st_tour` registered), deny/allow globs, `protectedWriteGlobs`, and safety policy metadata.
+5. **Session Registry (`sessionOf`, `sameSession`, `authorizeSession`)**: Session correlation boundaries; cross-session job/artifact/result/cancel access always requires explicit local approval.
+6. **Agent Runtime (`gateway/lib/agents.mjs`, `agent-runner.mjs`, `routing.mjs`, `job-store.mjs`, `job-monitor.mjs`, `agent-monitor-manager.mjs`)**: Allowlisted CLIs (`claude_code`, `opencode`), verified model routing, single-writer locks, post-hoc scope verification, and sensitive-output withholding.
+7. **Approval Engine (`gateway/lib/read-only-confinement.mjs`, `gateway/lib/approvals.mjs`, `gateway/lib/auto-approve.mjs`, `gateway/lib/lease.mjs`, `gateway/approve.mjs`)**: Approval V2 deny-by-default Read-Only Confinement, reversible kill switches, single-use local approval with rich operator UX context.
+8. **Trust Grant Engine (`gateway/lib/trust-grant.mjs`, `gateway/trust-grant.mjs`)**: Strictly scoped Writer-only grants bound to project, canonical workspace, branch, HEAD, agent, role, directory scope, agent/routing fingerprints, policy version, max uses, expiry, and timeout.
+9. **Audit System (`gateway/lib/audit.mjs`)**: Secret-redacting, hash-chained JSONL audit trail.
+10. **Operational Diagnostics & Host Catalog Model (`gateway/lib/diagnostics.mjs`)**: Evaluates all 12 distinct diagnostic states (`broker_unavailable`, `tunnel_unavailable`, `registry_unavailable`, `registry_stale`, `session_inventory_stale`, `host_catalog_stale`, `host_catalog_unknown`, `notification_forwarding_unavailable`, `approval_blocked`, `read_only_confinement_unavailable`, `project_isolation_violation`, `agent_routing_failure`). A healthy broker or HTTP 200 tunnel never claims the ChatGPT host catalog is fresh; unobserved host state is reported honestly as `UNKNOWN`.
+
+### 1st_Tour Integration (`1st_tour`)
+
+- **Project ID:** `1st_tour` (`gateway/projects/1st_tour.json`), registered alongside `eims` without altering `eims` as default project or modifying `gateway/projects/eims.json`.
+- **Workspace:** `C:\Users\MewMew\Desktop\Co-op\1st_Tour` (non-Git workspaces return structured `status: "not_a_git_repo"` on `workspace.diff` instead of `INTERNAL_ERROR`).
+- **Isolation:** Bidirectional filesystem and job isolation between `1st_tour` and `eims` verified via `isInside()` canonical root checks (blocking traversal, junctions, and prefix-sibling paths) and per-project job/artifact storage.
+- **Quantitative Research Safety Policy:** Denies broker and trading credential files (`broker*.json/yaml/yml/ini`, `trading_account*`, `live_credentials*`, `.env*`, keys) on read and search; enforces `protectedWriteGlobs` (`raw_evidence/`, `oos/`, `oos_consumed/`, `research_dossiers/`, `risk_policy/`) against automated lease or Writer Trust Grant mutation; preserves strict no-live-trading / no-broker / no-auto-deployment boundaries.
+- **Recovery & Rollback:** Confined read-only auto-execution can be disabled instantaneously without code changes via `CHATHAND_CONFINED_READ_ONLY=0`, `CHATHAND_AUTO_APPROVE=0`, or creating `<stateDir>/auto-approve.kill`. Full code rollback is a standard branch revert to `v2/verified-fallback` (`c293b8a`).
+- **v7 Verification Evidence:**
+  - `evidence/v7-mcp-catalog-acceptance.json` — `node scripts/test-mcp-catalog.mjs`
+  - `evidence/v7-approval-v2-acceptance.json` — `node scripts/test-approval-v2.mjs`
+  - `evidence/v7-1st-tour-integration-acceptance.json` — `node scripts/test-1st-tour-integration.mjs`
