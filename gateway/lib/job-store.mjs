@@ -372,6 +372,7 @@ export class JobStore {
       projectId: job.projectId,
       hostSessionId: job.hostSessionId || null,
       taskId: job.taskId || null,
+      taskTitle: job.taskTitle || null,
       agentId: job.agentId || null,
       role: job.role || null,
       execution: {

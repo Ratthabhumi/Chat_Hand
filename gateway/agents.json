@@ -23,11 +23,11 @@
       "versionPattern": "\\d+\\.\\d+\\.\\d+",
       "modes": {
         "read_only": {
-          "args": ["run", "--agent", "plan", "--format", "default", "{prompt}"],
+          "args": ["run", "--agent", "plan", "--model", "opencode-go/deepseek-v4.1-flash", "--format", "default", "{prompt}"],
           "maxTimeoutSec": 600
         },
         "writer": {
-          "args": ["run", "--agent", "build", "--format", "default", "{prompt}"],
+          "args": ["run", "--agent", "build", "--model", "opencode-go/deepseek-v4.1-flash", "--format", "default", "{prompt}"],
           "maxTimeoutSec": 900
         }
       }

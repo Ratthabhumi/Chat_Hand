@@ -29,6 +29,7 @@ const WORK_A = path.join(ROOT, 'alpha');
 const WORK_B = path.join(ROOT, 'beta');
 const WORK_C = path.join(ROOT, 'gamma');
 
+let ROUTING_FILE = null;
 const results = [];
 
 // Canonical relay lifecycle (V6). Agent jobs use these; command jobs keep
@@ -95,6 +96,24 @@ function setup() {
       codex: { displayName: 'Codex', executable: '', versionArgs: [], versionPattern: '', modes: {}, unavailableReason: 'test: not installed' }
     }
   };
+// Synthetic agents must obey the same routing policy as real ones: pin an
+  // allowlisted model and supply a manifest for this harness only.
+  for (const agent of Object.values(registry.agents)) {
+    for (const mode of Object.values(agent.modes || {})) {
+      mode.args = [...mode.args, '--model', 'stub/model-ok'];
+    }
+  }
+  const testRouting = {
+    schemaVersion: 1,
+    policyVersion: 'test.1',
+    enforcement: { outputTokenCap: 'unsupported', maxOutputTokens: null },
+    allowedModels: ['stub/model-ok'],
+    agents: Object.fromEntries(Object.entries(registry.agents).map(([id, agent]) => [id,
+      Object.fromEntries(Object.keys(agent.modes || {}).map((role) => [role,
+        { model: 'stub/model-ok', modelSource: 'pinned', purpose: 'synthetic harness', timeoutSec: 60, fallbacks: [] }]))]))
+  };
+  ROUTING_FILE = path.join(ROOT, 'model-routing.json');
+  fs.writeFileSync(ROUTING_FILE, JSON.stringify(testRouting, null, 2));
   const registryFile = path.join(ROOT, 'agents.json');
   fs.writeFileSync(registryFile, JSON.stringify(registry, null, 2));
   return registryFile;
@@ -107,6 +126,8 @@ function startClient(registryFile) {
       CHATHAND_STATE_DIR: STATE,
       CHATHAND_PROJECTS_DIR: PROFILES,
       CHATHAND_AGENTS_FILE: registryFile,
+      CHATHAND_ROUTING: ROUTING_FILE,
+      CHATHAND_ROUTING_PREFLIGHT: path.join(ROOT, 'missing-routing.json'),
       CHATHAND_PROJECT: 'alpha',
       CHATHAND_POLICY: POLICY
     },

@@ -1,0 +1,79 @@
+{
+  "suite": "v7-mcp-catalog-acceptance",
+  "ts": "2026-12-04T15:16:56.223Z",
+  "summary": {
+    "passed": 9,
+    "failed": 0,
+    "total": 9
+  },
+  "results": [
+    {
+      "name": "mcp.jsonrpc_request_vs_notification_distinction",
+      "status": "PASS",
+      "detail": "request, notification, and invalid frames cleanly separated"
+    },
+    {
+      "name": "mcp.static_tool_registry_immutable",
+      "status": "PASS",
+      "detail": {
+        "mode": "static-immutable",
+        "hash": "4c5990c156bf0c479df8ebd605459bdcb8552e36880ef1786d93d06072fc7b0b"
+      }
+    },
+    {
+      "name": "mcp.dynamic_registry_atomic_update_and_notification",
+      "status": "PASS",
+      "detail": {
+        "version": 2,
+        "emitted": 1
+      }
+    },
+    {
+      "name": "mcp.initialize_capability_declaration",
+      "status": "PASS",
+      "detail": {
+        "tools": {
+          "listChanged": false
+        }
+      }
+    },
+    {
+      "name": "mcp.notification_no_response_and_correlation_preserved",
+      "status": "PASS",
+      "detail": {
+        "unsolicitedResponses": 0,
+        "unknownNotifications": 2
+      }
+    },
+    {
+      "name": "mcp.backward_compatibility_18_tools_and_list_consistency",
+      "status": "PASS",
+      "detail": {
+        "toolCount": 18,
+        "catalogHash": "ef78ed9724c9454240d2cc506752d3b902413676eee6784c9a8993e69ca913c9"
+      }
+    },
+    {
+      "name": "mcp.session_and_project_isolation_no_internal_error",
+      "status": "PASS",
+      "detail": {
+        "badProjectCode": "PROJECT_NOT_FOUND",
+        "sessionBCatalogHash": null
+      }
+    },
+    {
+      "name": "diagnostics.all_12_states_distinguished_live_and_unit",
+      "status": "PASS",
+      "detail": {
+        "totalStates": 12
+      }
+    },
+    {
+      "name": "mcp.restart_behavior_consistent",
+      "status": "PASS",
+      "detail": {
+        "hashMatchedAfterRestart": true
+      }
+    }
+  ]
+}

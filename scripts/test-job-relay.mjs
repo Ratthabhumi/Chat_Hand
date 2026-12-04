@@ -31,6 +31,7 @@ const WORK = path.join(ROOT, 'relay-work');
 const SESSION_A = 'v1/relay-session-a';
 const SESSION_B = 'v1/relay-session-b';
 
+let ROUTING_FILE = null;
 const results = [];
 const clients = new Set();
 
@@ -88,6 +89,24 @@ function setup() {
       stub_writer: agent('ok', ['read_only', 'writer'])
     }
   };
+// Synthetic agents must obey the same routing policy as real ones: pin an
+  // allowlisted model and supply a manifest for this harness only.
+  for (const agent of Object.values(registry.agents)) {
+    for (const mode of Object.values(agent.modes || {})) {
+      mode.args = [...mode.args, '--model', 'stub/model-ok'];
+    }
+  }
+  const testRouting = {
+    schemaVersion: 1,
+    policyVersion: 'test.1',
+    enforcement: { outputTokenCap: 'unsupported', maxOutputTokens: null },
+    allowedModels: ['stub/model-ok'],
+    agents: Object.fromEntries(Object.entries(registry.agents).map(([id, agent]) => [id,
+      Object.fromEntries(Object.keys(agent.modes || {}).map((role) => [role,
+        { model: 'stub/model-ok', modelSource: 'pinned', purpose: 'synthetic harness', timeoutSec: 60, fallbacks: [] }]))]))
+  };
+  ROUTING_FILE = path.join(ROOT, 'model-routing.json');
+  fs.writeFileSync(ROUTING_FILE, JSON.stringify(testRouting, null, 2));
   const registryFile = path.join(ROOT, 'agents.json');
   fs.writeFileSync(registryFile, JSON.stringify(registry, null, 2));
   return registryFile;
@@ -99,6 +118,8 @@ function baseEnv(registryFile) {
     CHATHAND_STATE_DIR: STATE,
     CHATHAND_PROJECTS_DIR: PROFILES,
     CHATHAND_AGENTS_FILE: registryFile,
+      CHATHAND_ROUTING: ROUTING_FILE,
+      CHATHAND_ROUTING_PREFLIGHT: path.join(ROOT, 'missing-routing.json'),
     CHATHAND_PROJECT: 'alpha',
     CHATHAND_POLICY: POLICY,
     // Fast interruption detection for the crash tests only. Production uses
@@ -181,10 +202,11 @@ const approve = (id) => {
   assert.equal(run.status, 0, run.stderr);
 };
 
-async function runJob(client, agentId, { prompt = 'relay task', role = 'read_only', scope, timeoutSec } = {}) {
+async function runJob(client, agentId, { prompt = 'relay task', role = 'read_only', scope, timeoutSec, taskTitle } = {}) {
   const args = { project: 'alpha', agentId, role, prompt, cwd: 'work' };
   if (scope) args.scope = scope;
   if (timeoutSec) args.timeoutSec = timeoutSec;
+  if (taskTitle) args.taskTitle = taskTitle;
   const request = await client.call('agent.run', args);
   assert.equal(request.structured.status, 'approval_required', request.text);
   approve(request.structured.approvalId);
@@ -216,6 +238,49 @@ async function main() {
         assert.ok(names.includes(tool), tool);
       }
       return { count: names.length };
+    });
+
+    await check('relay.task_title_rejected_before_approval', async () => {
+      const base = { project: 'alpha', agentId: 'stub_mid', role: 'read_only', prompt: 'relay task', cwd: 'work' };
+      for (const taskTitle of ['x'.repeat(121), 'bad\u202Etitle', 'sk-ant-1234567890abcdef', 'bad\u0007title', 123]) {
+        const res = await client.call('agent.run', { ...base, taskTitle });
+        assert.equal(res.isError, true, `title ${JSON.stringify(taskTitle).slice(0, 20)} must be rejected`);
+        assert.equal(res.structured.code, 'TASK_TITLE_REJECTED');
+      }
+      return { rejected: 3 };
+    });
+
+    await check('relay.task_title_is_bound_to_approval', async () => {
+      const base = { project: 'alpha', agentId: 'stub_mid', role: 'read_only', prompt: 'relay task', cwd: 'work' };
+      const request = await client.call('agent.run', { ...base, taskTitle: 'Bound title' });
+      assert.equal(request.structured.status, 'approval_required', request.text);
+      approve(request.structured.approvalId);
+      const swapped = await client.call('agent.run', { ...base, taskTitle: 'Different title', approval_id: request.structured.approvalId });
+      assert.equal(swapped.isError, true);
+      assert.equal(swapped.structured.code, 'APPROVAL_PAYLOAD_MISMATCH');
+      const started = await client.call('agent.run', { ...base, taskTitle: 'Bound title', approval_id: request.structured.approvalId });
+      assert.equal(started.isError, false, started.text);
+      assert.equal(started.structured.taskTitle, 'Bound title');
+      return { jobId: started.structured.jobId };
+    });
+
+    await check('relay.task_title_and_monitor_metadata', async () => {
+      const jobId = await runJob(client, 'stub_mid', { taskTitle: 'Relay inspection' });
+      const record = readJob(jobId);
+      assert.equal(record.taskTitle, 'Relay inspection');
+      const meta = JSON.parse(fs.readFileSync(path.join(STATE, 'artifacts', 'alpha', jobId, 'job.json'), 'utf8'));
+      assert.equal(meta.jobId, jobId);
+      assert.equal(meta.taskTitle, 'Relay inspection');
+      assert.equal(meta.agentId, 'stub_mid');
+      assert.ok(meta.agentDisplayName);
+      assert.equal(meta.role, 'read_only');
+      const waited = await client.call('jobs.wait', { project: 'alpha', jobId, waitMs: 15000 });
+      assert.equal(waited.structured.job.taskTitle, 'Relay inspection');
+      assert.equal(waited.structured.job.agentId, 'stub_mid');
+      assert.equal(waited.structured.next.ackTool, 'jobs.ack_result');
+      const envelope = JSON.parse(fs.readFileSync(path.join(STATE, 'results', 'alpha', `${jobId}.json`), 'utf8'));
+      assert.equal(envelope.taskTitle, 'Relay inspection');
+      return { jobId, title: meta.taskTitle };
     });
 
     await check('relay.wait_returns_terminal_result', async () => {
@@ -285,6 +350,27 @@ async function main() {
       return { attempts: res.structured.delivery.attempts };
     });
 
+    await check('relay.wait_fails_closed_without_result', async () => {
+      const jobId = await runJob(client, 'stub_mid');
+      const waited = await client.call('jobs.wait', { project: 'alpha', jobId, waitMs: 15000 });
+      assert.equal(waited.structured.job.status, 'completed', waited.text);
+      fs.rmSync(path.join(STATE, 'results', 'alpha', `${jobId}.json`), { force: true });
+      const missing = await client.call('jobs.wait', { project: 'alpha', jobId, waitMs: 1000 });
+      assert.equal(missing.isError, true, 'a terminal agent job with no envelope must not look successful');
+      assert.equal(missing.structured.code, 'RESULT_NOT_AVAILABLE');
+      return { code: missing.structured.code };
+    });
+
+    await check('relay.pending_results_are_discoverable', async () => {
+      const pending = await client.call('jobs.list', { project: 'alpha', unacknowledged: true });
+      assert.equal(pending.isError, false, pending.text);
+      assert.ok(pending.structured.jobs.some((job) => job.jobId === midJob), 'retrieved but unacknowledged result must be listed');
+      assert.ok(pending.structured.pendingResults >= 1, 'pendingResults counter');
+      const retrieved = await client.call('jobs.list', { project: 'alpha', resultState: 'retrieved' });
+      assert.ok(retrieved.structured.jobs.some((job) => job.jobId === midJob));
+      return { pendingResults: pending.structured.pendingResults };
+    });
+
     await check('relay.ack_is_idempotent', async () => {
       const first = await client.call('jobs.ack_result', { project: 'alpha', jobId: midJob, note: 'seen' });
       assert.equal(first.isError, false, first.text);
@@ -293,6 +379,14 @@ async function main() {
       assert.equal(second.structured.acknowledgedAt, first.structured.acknowledgedAt);
       assert.equal(second.structured.job.lifecycle, 'acknowledged');
       return { acknowledgedAt: first.structured.acknowledgedAt };
+    });
+
+    await check('relay.ack_clears_unacknowledged', async () => {
+      const pending = await client.call('jobs.list', { project: 'alpha', unacknowledged: true });
+      assert.equal(pending.structured.jobs.some((job) => job.jobId === midJob), false);
+      const acked = await client.call('jobs.list', { project: 'alpha', resultState: 'acknowledged' });
+      assert.ok(acked.structured.jobs.some((job) => job.jobId === midJob));
+      return { pendingResults: pending.structured.pendingResults };
     });
 
     await check('relay.session_scope_denied', async () => {
@@ -395,7 +489,9 @@ async function main() {
         .map((line) => JSON.parse(line))
         .filter((record) => record.event === 'agent.finished' && record.jobId === midJob);
       assert.equal(finished.length, 1, 'exactly one finish event per job');
-      return { resultId: firstId.slice(0, 8), finishEvents: finished.length };
+      const exit = JSON.parse(fs.readFileSync(path.join(STATE, 'artifacts', 'alpha', midJob, 'exit.json'), 'utf8'));
+      assert.equal(exit.status, 'completed', 'runner exit.json carries a terminal status for the monitor');
+      return { resultId: firstId.slice(0, 8), finishEvents: finished.length, exitStatus: exit.status };
     });
 
     await check('relay.runner_crash_interrupted', async () => {

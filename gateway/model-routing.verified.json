@@ -1,0 +1,7 @@
+{
+    "observedUtc":  "2026-11-17T03:24:29.5498500Z",
+    "policyVersion":  "2026-11-17.1",
+    "preflightPassed":  true,
+    "liveSmoke":  "passed",
+    "source":  "scripts/Verify-AgentRouting.ps1"
+}

@@ -154,6 +154,13 @@ async function main() {
       projectId,
       runTokenHash: hashToken(runToken),
       runnerPid: process.pid,
+      status: timedOut
+        ? 'timed_out'
+        : (killReason === 'TRUNCATED' || error
+          ? 'failed'
+          : (killReason === 'SIGNAL'
+            ? 'cancelled'
+            : (Number.isInteger(code) ? (code === 0 ? 'completed' : 'failed') : 'failed'))),
       exitCode: Number.isInteger(code) ? code : null,
       signal: signal || null,
       error: error ? String(error.message || error).slice(0, 300) : null,
