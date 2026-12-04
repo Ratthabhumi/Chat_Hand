@@ -602,6 +602,12 @@ async function main() {
     await check('relay.interrupted_sensitive_withheld', async () => {
       const jobId = await runJob(client, 'stub_leak_sleep', { timeoutSec: 120 });
       const job = readJob(jobId);
+      const stdoutPath = path.join(STATE, 'artifacts', 'alpha', jobId, 'stdout.log');
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(stdoutPath) && fs.statSync(stdoutPath).size > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       killPid(job.runnerPid);
       const res = await client.call('jobs.wait', { project: 'alpha', jobId, waitMs: 20000 });
       assert.equal(res.structured.job.status, 'interrupted', res.text);
