@@ -1,0 +1,70 @@
+{
+  "suite": "v7-1st-tour-integration-acceptance",
+  "ts": "2026-12-04T15:17:06.456Z",
+  "summary": {
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "total": 8
+  },
+  "results": [
+    {
+      "name": "1st_tour.registry_profile_and_safety_policy_verified",
+      "status": "PASS",
+      "detail": {
+        "id": "1st_tour",
+        "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\1st_Tour",
+        "safetyFlags": 11
+      }
+    },
+    {
+      "name": "1st_tour.real_workspace_read_only_inspection_no_mutation",
+      "status": "PASS",
+      "detail": {
+        "defaultProject": "eims",
+        "entries": 29,
+        "diffStatus": "not_a_git_repo",
+        "isGitRepo": false
+      }
+    },
+    {
+      "name": "1st_tour.project_selection_root_and_git_identity",
+      "status": "PASS",
+      "detail": {
+        "workspace": "C:\\Users\\MewMew\\AppData\\Local\\Temp\\chathand-v7-1st-tour-56fa5fbf-1378-4aef-8386-04965c2f4629\\synth_1st_tour"
+      }
+    },
+    {
+      "name": "1st_tour.bidirectional_cross_project_isolation",
+      "status": "PASS",
+      "detail": "1st_tour <-> eims filesystem boundaries strictly isolated"
+    },
+    {
+      "name": "1st_tour.broker_and_trading_credentials_denied",
+      "status": "PASS",
+      "detail": "broker & trading credential files denied on read and excluded from search"
+    },
+    {
+      "name": "1st_tour.confined_read_only_and_unauthorized_write_denied",
+      "status": "PASS",
+      "detail": {
+        "confinedJobId": "c82425c6-f64d-48d4-abc8-5bcdc36ca60f"
+      }
+    },
+    {
+      "name": "1st_tour.writer_trust_grant_scoped_and_protects_raw_evidence_oos_and_eims",
+      "status": "PASS",
+      "detail": {
+        "jobId": "d1508c2e-7eb6-4c70-81a1-de88ed435ea4",
+        "agentStatus": "completed"
+      }
+    },
+    {
+      "name": "1st_tour.audit_logging_preserves_project_separation_and_no_secrets",
+      "status": "PASS",
+      "detail": {
+        "auditFiles": 1
+      }
+    }
+  ]
+}
