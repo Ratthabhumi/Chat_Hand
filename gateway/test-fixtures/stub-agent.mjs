@@ -40,6 +40,13 @@ if (behavior === 'sleep') {
   fs.writeFileSync(path.join(cwd, 'probe.txt'), `synthetic ${process.pid}\n`, 'utf8');
   out({ ok: true, wrote: 'probe.txt', pid: process.pid });
   process.exit(0);
+} else if (behavior === 'write-rel') {
+  // Synthetic regression helper: write one caller-fixed relative path under cwd.
+  const target = process.argv[4] || 'probe.txt';
+  fs.mkdirSync(path.dirname(path.join(cwd, target)), { recursive: true });
+  fs.writeFileSync(path.join(cwd, target), `synthetic ${process.pid}\n`, 'utf8');
+  out({ ok: true, wrote: target, pid: process.pid });
+  process.exit(0);
 } else if (behavior === 'write-outside') {
   fs.writeFileSync(path.join(cwd, '..', 'outside-probe.txt'), `synthetic ${process.pid}\n`, 'utf8');
   out({ ok: true, wrote: '../outside-probe.txt', pid: process.pid });

@@ -40,13 +40,15 @@ Usage:
   node gateway/approve.mjs <approval-id> [--state-dir <path>]            (interactive: type APPROVE)
   node gateway/approve.mjs <approval-id> [--state-dir <path>] --approve  (non-interactive, local use only)
   node gateway/approve.mjs <approval-id> --deny
+  node gateway/approve.mjs <approval-id> --revoke
 
-Approval is single-use and expires after ${policy.approvalTtlSeconds || 300} seconds.
+Approval is single-use and expires after ${gate.ttlSeconds} seconds.
 State directory: ${stateDir}
 `);
 }
 
 function formatRequest(record) {
+  const ctx = record.context && typeof record.context === 'object' ? record.context : {};
   const lines = [
     '',
     '  Approval ID : ' + record.id,
@@ -59,6 +61,20 @@ function formatRequest(record) {
     '  Payload hash: ' + record.payloadHash,
     '  Status      : ' + record.status
   ];
+  if (ctx.project) lines.push('  Project     : ' + ctx.project);
+  if (ctx.sessionId) lines.push('  Session     : ' + ctx.sessionId);
+  if (ctx.agentId) lines.push('  Agent       : ' + ctx.agentId + (ctx.role ? ` (role=${ctx.role})` : ''));
+  else if (ctx.role) lines.push('  Role        : ' + ctx.role);
+  if (ctx.branch || ctx.head) lines.push(`  Git         : branch=${ctx.branch || 'n/a'} head=${ctx.head || 'n/a'}`);
+  if (ctx.requestedScope !== undefined && ctx.requestedScope !== null) {
+    const scopeText = Array.isArray(ctx.requestedScope) ? ctx.requestedScope.join(', ') : String(ctx.requestedScope);
+    lines.push('  Scope       : ' + (scopeText || '(none)'));
+  }
+  if (ctx.whyApprovalRequired) lines.push('  Why required: ' + ctx.whyApprovalRequired);
+  if (ctx.trustGrant) {
+    lines.push(`  Trust Grant : applicable=${Boolean(ctx.trustGrant.applicable)} (${ctx.trustGrant.reason || ctx.trustGrant.status || 'none'})`);
+  }
+  lines.push(`  Revoke cmd  : node "${path.join(HERE, 'approve.mjs')}" ${record.id} --revoke`);
   if (record.preview) {
     lines.push('', '  ---- exact requested operation ----');
     const safe = String(record.preview).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '?');
@@ -101,6 +117,25 @@ async function main() {
   }
 
   console.log(formatRequest(record));
+
+  if (mode === '--revoke') {
+    const result = gate.revoke(id, { note: 'cli:--revoke' });
+    if (!result.ok) {
+      console.error(`Revocation rejected: ${result.reason}`);
+      process.exit(3);
+    }
+    audit.record({
+      event: 'approval.local_decision',
+      approvalId: id,
+      tool: record.tool,
+      operation: record.operation,
+      target: record.target,
+      decision: 'revoked',
+      result: 'revoked'
+    });
+    console.log('Decision recorded: revoked');
+    return;
+  }
 
   let decision = null;
   if (mode === '--approve') decision = 'approved';

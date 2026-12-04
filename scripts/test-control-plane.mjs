@@ -27,15 +27,45 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const CONTROL_PLANE = path.join(REPO, 'gateway', 'control-plane.mjs');
 const APPROVE = path.join(REPO, 'gateway', 'approve.mjs');
-const POLICY = path.join(REPO, 'gateway', 'policy.json');
+const POLICY_SOURCE = path.join(REPO, 'gateway', 'policy.json');
 const EVIDENCE = path.join(REPO, 'evidence', 'v4-control-plane-acceptance.json');
 
 const ROOT = path.join(os.tmpdir(), `chathand-cp-${randomUUID()}`);
+const POLICY = path.join(ROOT, 'policy.test.json');
 const WORKSPACE = path.join(ROOT, 'workspace');
 const OUTSIDE = path.join(ROOT, 'outside');
 const STATE = path.join(ROOT, 'state');
 const SECRET_MARKER = 'SUPERSECRET123-DO-NOT-LEAK';
 const OUTSIDE_MARKER = 'OUTSIDE-SECRET-456';
+
+function resolveExactExeDir(exeName) {
+  const probe = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [exeName], { encoding: 'utf8' });
+  if (probe.status !== 0) return null;
+  const first = String(probe.stdout || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  if (!first) return null;
+  try {
+    return path.dirname(fs.realpathSync.native(first));
+  } catch {
+    return null;
+  }
+}
+
+function writeTestPolicy() {
+  // Build a disposable test-only copy of gateway/policy.json without weakening
+  // production policy.json. allowedExeRoots stays strictly pinned to exact
+  // canonical executable directories (never wildcards), adding only the current
+  // test host's resolved python/git directories so clean CI runners (e.g.
+  // GitHub Actions windows-latest) execute the same strict allowlist checks.
+  const base = JSON.parse(fs.readFileSync(POLICY_SOURCE, 'utf8'));
+  const roots = new Set(base.allowedExeRoots || []);
+  for (const exe of ['python', 'git']) {
+    const dir = resolveExactExeDir(exe);
+    if (dir) roots.add(dir);
+  }
+  base.allowedExeRoots = [...roots];
+  fs.mkdirSync(ROOT, { recursive: true });
+  fs.writeFileSync(POLICY, JSON.stringify(base, null, 2), 'utf8');
+}
 
 const results = [];
 const notes = [];
@@ -68,6 +98,7 @@ function notTested(name, reason) {
 }
 
 function setupWorkspace() {
+  writeTestPolicy();
   fs.mkdirSync(path.join(WORKSPACE, 'src'), { recursive: true });
   fs.mkdirSync(path.join(WORKSPACE, 'docs'), { recursive: true });
   fs.mkdirSync(path.join(WORKSPACE, 'tests'), { recursive: true });
@@ -543,7 +574,19 @@ async function main() {
 
     await check('job.approved_pytest_run_with_artifact', async () => {
       if (!pytestAvailable) {
-        return { __skip: true, reason: 'python -m pytest is not installed on this host' };
+        // Still exercise the full job lifecycle + artifact + audit events on CI
+        // hosts without pytest by running an allowlisted confined git_status job,
+        // while honestly reporting pytest itself as NOT TESTED.
+        const fallbackStart = await callTool('workspace.run_command', { commandId: 'git_status' });
+        assert.equal(fallbackStart.isError, false, fallbackStart.text);
+        const fallbackJobId = fallbackStart.structured.jobId;
+        assert.match(fallbackJobId, /^[a-f0-9-]{36}$/);
+        for (let i = 0; i < 60; i += 1) {
+          const st = await callTool('workspace.job_status', { jobId: fallbackJobId });
+          if (st.structured?.job?.status !== 'running') break;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        return { __skip: true, reason: 'python -m pytest is not installed on this host (fallback git_status job executed for job/audit coverage)' };
       }
       const request = await callTool('workspace.run_tests', { testPath: 'tests/test_sample.py' });
       const id = request.structured.approvalId;

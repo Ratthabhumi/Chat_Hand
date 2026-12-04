@@ -5,6 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isInside } from './paths.mjs';
 
 const ARG_SAFE = /^[A-Za-z0-9_\-./:=@\[\] ]{1,200}$/;
 const KEYWORD_SAFE = /^[A-Za-z0-9_\-.[\] ]{1,80}$/;
@@ -30,8 +31,7 @@ export function resolveExecutable(name, allowedRoots = []) {
       continue;
     }
     if (allowedRoots.length > 0) {
-      const normalized = real.toLowerCase();
-      const allowed = allowedRoots.some((root) => normalized.startsWith(path.resolve(root).toLowerCase()));
+      const allowed = allowedRoots.some((root) => isInside(root, real));
       if (!allowed) continue;
     }
     return real;
@@ -50,9 +50,8 @@ function resolveConfiguredExecutable(definition, allowedExeRoots) {
     const explicitPath = path.resolve(definition.exePath);
     try {
       const real = fs.realpathSync.native(explicitPath);
-      const normalized = real.toLowerCase();
       const allowed = allowedExeRoots.length === 0
-        || allowedExeRoots.some((root) => normalized.startsWith(path.resolve(root).toLowerCase()));
+        || allowedExeRoots.some((root) => isInside(root, real));
       if (allowed && fs.statSync(real).isFile()) return real;
     } catch {
       // fall through to PATH resolution

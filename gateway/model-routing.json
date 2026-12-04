@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": "2026-11-17.1",
+  "description": "Single source of truth for agent model routing. Every role must name a model explicitly; no role may inherit an OpenCode default.",
+  "enforcement": {
+    "outputTokenCap": "unsupported",
+    "outputTokenCapNote": "opencode 2.3.0 `run` exposes --model but no max_tokens/max-output-token flag. A timeout is NOT an output-token cap and must never be reported as one.",
+    "maxOutputTokens": null,
+    "preflightEvidence": "gateway/model-routing.verified.json"
+  },
+  "allowedModels": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/deepseek-v4-pro"
+  ],
+  "agents": {
+    "opencode": {
+      "read_only": {
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "purpose": "Planning, read-only inspection, architecture traces.",
+        "rationale": "Proven working in this environment (headless plan jobs complete); cheapest verified tier.",
+        "timeoutSec": 600,
+        "fallbacks": [],
+        "modelSource": "pinned"
+      },
+      "writer": {
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "purpose": "Scoped repository edits inside an approved file group.",
+        "rationale": "Explicit pin prevents the OpenCode/OpenRouter default (qwen/qwen4-max, 131072 output) from being selected, which failed on credits.",
+        "timeoutSec": 900,
+        "fallbacks": [
+          "opencode-go/deepseek-v4-pro"
+        ],
+        "modelSource": "pinned"
+      }
+    },
+    "claude_code": {
+      "read_only": {
+        "model": null,
+        "modelSource": "cli-default",
+        "purpose": "Independent read-only review.",
+        "rationale": "The CLI has no model flag in this registry; its own default applies and must not be pinned here.",
+        "timeoutSec": 600,
+        "fallbacks": []
+      },
+      "writer": {
+        "model": null,
+        "modelSource": "cli-default",
+        "purpose": "Scoped repository edits inside an approved file group.",
+        "rationale": "Same as read_only: the registry cannot pin a model for this CLI.",
+        "timeoutSec": 900,
+        "fallbacks": []
+      }
+    }
+  }
+}

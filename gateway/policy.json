@@ -3,7 +3,13 @@
   "description": "Chat_Hand EIMS MCP control plane policy. Workspace-bound, allowlisted, approval-gated, audited.",
   "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\EIMS",
   "stateDirName": "ChatHandControlPlane",
-  "approvalTtlSeconds": 300,
+  "approvalTtlSeconds": 1800,
+  "readOnlyConfinement": {
+    "enabled": true,
+    "autoAllowConfinedReadCommands": true,
+    "confinedReadCommands": ["git_status", "git_diff_stat"],
+    "externalAgentReadOnlyConfinementAvailable": false
+  },
   "relay": {
     "waitDefaultMs": 30000,
     "waitMaxMs": 40000,
@@ -12,6 +18,13 @@
     "monitorIntervalMs": 1000,
     "queuedGraceMs": 60000,
     "finalizeLockMs": 90000
+  },
+  "monitor": {
+    "enabled": true,
+    "agents": ["claude_code", "opencode"],
+    "idleGraceMs": 5000,
+    "pollSeconds": 2,
+    "maxRelaunchAttempts": 3
   },
   "limits": {
     "maxReadBytes": 262144,
@@ -98,7 +111,7 @@
     },
     "focused_tests": {
       "exe": "python",
-      "exePath": "C:/Users/MewMew/Desktop/Co-op/EIMS/venv/Scripts/python.exe",
+      "exePath": "E:/CO-OP/EIMS/venv/Scripts/python.exe",
       "args": ["-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"],
       "allowExtraArgs": true,
       "timeoutMs": 120000,

@@ -1,0 +1,78 @@
+{
+  "suite": "v7-1st-tour-integration-acceptance",
+  "ts": "2026-12-04T15:48:08.659Z",
+  "summary": {
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "total": 8
+  },
+  "results": [
+    {
+      "name": "1st_tour.registry_profile_and_safety_policy_verified",
+      "status": "PASS",
+      "detail": {
+        "id": "1st_tour",
+        "workspace": "C:\\Users\\MewMew\\Desktop\\Co-op\\1st_Tour",
+        "safetyFlags": 11
+      }
+    },
+    {
+      "name": "1st_tour.real_workspace_read_only_inspection_no_mutation",
+      "status": "PASS",
+      "detail": {
+        "defaultProject": "eims",
+        "entries": 29,
+        "accessibleDirs": {
+          "research": 22,
+          "research/Phase 2 Foundation": 36,
+          "research/Phase 2.1 Readiness": 11,
+          "research/Research Gate Closure": 21,
+          "competition-infra": 11
+        },
+        "diffStatus": "not_a_git_repo",
+        "isGitRepo": false
+      }
+    },
+    {
+      "name": "1st_tour.project_selection_root_and_git_identity",
+      "status": "PASS",
+      "detail": {
+        "workspace": "C:\\Users\\MewMew\\AppData\\Local\\Temp\\chathand-v7-1st-tour-730c9120-c8f0-48a6-94fb-e304033f9cbf\\synth_1st_tour"
+      }
+    },
+    {
+      "name": "1st_tour.bidirectional_cross_project_isolation",
+      "status": "PASS",
+      "detail": "1st_tour <-> eims filesystem boundaries strictly isolated"
+    },
+    {
+      "name": "1st_tour.broker_and_trading_credentials_denied",
+      "status": "PASS",
+      "detail": "broker & trading credential files denied on read and excluded from search"
+    },
+    {
+      "name": "1st_tour.confined_read_only_and_unauthorized_write_denied",
+      "status": "PASS",
+      "detail": {
+        "confinedJobId": "af59ff49-6213-4af7-85bc-2f423a789f6a"
+      }
+    },
+    {
+      "name": "1st_tour.writer_trust_grant_scoped_and_protects_raw_evidence_oos_and_eims",
+      "status": "PASS",
+      "detail": {
+        "jobId": "32445502-bd14-4406-9c99-000150dd4d59",
+        "agentStatus": "completed",
+        "ackVerified": true
+      }
+    },
+    {
+      "name": "1st_tour.audit_logging_preserves_project_separation_and_no_secrets",
+      "status": "PASS",
+      "detail": {
+        "auditFiles": 1
+      }
+    }
+  ]
+}

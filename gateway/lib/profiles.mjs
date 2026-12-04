@@ -46,6 +46,8 @@ export function loadProjects(profilesDir, { workspaceOverride } = {}) {
       workspace: root,
       deny: buildDenyMatcher(raw.denyFileGlobs || []),
       allow: buildDenyMatcher(raw.allowFileGlobs || []),
+      protectedWrite: buildDenyMatcher(raw.protectedWriteGlobs || []),
+      safetyPolicy: raw.safetyPolicy || null,
       testRoots: (raw.testRoots || []).map((entry) => entry.replace(/\\/g, '/').toLowerCase()),
       allowedCommands: new Set(raw.allowedCommands || []),
       allowedAgents: new Set(raw.allowedAgents || []),
@@ -68,6 +70,13 @@ export function isDeniedRelative(project, relativePath) {
   const normalized = relativePath.replace(/\\/g, '/');
   if (project.allow(normalized)) return false;
   return project.deny(normalized) || project.deny(`${normalized}/`);
+}
+
+export function isProtectedWriteRelative(project, relativePath) {
+  if (!relativePath || !project?.protectedWrite) return false;
+  const normalized = relativePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized) return false;
+  return project.protectedWrite(normalized) || project.protectedWrite(`${normalized}/`);
 }
 
 export function relativeTo(project, realPath) {

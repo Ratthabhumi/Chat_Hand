@@ -43,6 +43,7 @@ try {
         $document = $_
         foreach ($match in [regex]::Matches((Get-Content -LiteralPath $_.FullName -Raw), '\]\(([^)]+)\)')) {
             $target = $match.Groups[1].Value
+            if ($target -match '^#') { continue }  # same-page anchor, not a file
             if ($target -notmatch '^https?://' -and -not (Test-Path -LiteralPath (Join-Path $document.DirectoryName $target))) {
                 throw "Broken local link: $($document.Name) -> $target"
             }
@@ -81,8 +82,28 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'MCP filter gateway regression failed'}
     & node scripts/test-control-plane.mjs
     if ($LASTEXITCODE -ne 0) {throw 'MCP control plane acceptance failed'}
+    & node scripts/test-approval-lifecycle.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Approval lifecycle acceptance failed'}
+    & node scripts/test-agent-availability.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Agent availability acceptance failed'}
     & node scripts/test-orchestration.mjs
     if ($LASTEXITCODE -ne 0) {throw 'Agent orchestration acceptance failed'}
+    & node scripts/test-job-relay.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Job relay acceptance failed'}
+    & node scripts/test-chatgpt-job-lifecycle.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'ChatGPT job lifecycle acceptance failed'}
+    & node scripts/test-trust-grant.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Trust grant acceptance failed'}
+    & node scripts/test-agent-monitor.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Agent monitor lifecycle acceptance failed'}
+    & node scripts/test-alap.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Auto Local Approve acceptance failed'}
+    & node scripts/test-mcp-catalog.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'MCP tool catalog v7 acceptance failed'}
+    & node scripts/test-approval-v2.mjs
+    if ($LASTEXITCODE -ne 0) {throw 'Approval V2 confinement acceptance failed'}
+    & node scripts/test-1st-tour-integration.mjs
+    if ($LASTEXITCODE -ne 0) {throw '1st_Tour integration acceptance failed'}
     & git diff --check
     if ($LASTEXITCODE -ne 0) { throw 'Whitespace validation failed' }
     'PASS: JSON, local document links, local I/O, evaluator self-tests and whitespace.'

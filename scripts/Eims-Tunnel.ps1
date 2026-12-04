@@ -154,6 +154,42 @@ function Set-HealthListenerEphemeral {
     [IO.File]::WriteAllLines($yaml, $out, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Set-StdioInitializedShim {
+    # Prevent HTTP 409 / -32002 "MCP server is not initialized" races when a
+    # remote MCP host (e.g. ChatGPT) fires parallel tool calls over a single
+    # shared stdio child. Without this shim, any concurrent `initialize` resets
+    # tunnel-client's stdio initializationReady flag until the caller's delayed
+    # `notifications/initialized` arrives, causing overlapping `tools/call`
+    # requests to be rejected with 409 before reaching control-plane.mjs.
+    # With this shim enabled, tunnel-client sends `notifications/initialized`
+    # and marks the stdio child ready atomically before releasing the stdio
+    # lifecycle lock, and harmlessly suppresses the caller's duplicate later.
+    $yaml = Join-Path $profileDir "$profileName.yaml"
+    if (-not (Test-Path -LiteralPath $yaml)) { throw "Profile missing at $yaml; run -Action Setup first." }
+    $lines = [IO.File]::ReadAllLines($yaml)
+    $out = New-Object System.Collections.Generic.List[string]
+    $inMcp = $false
+    $written = $false
+    foreach ($line in $lines) {
+        if ($line -match '^mcp:\s*$') {
+            $inMcp = $true
+            $out.Add($line)
+            $out.Add('  stdio_send_initialized_notification: true')
+            $written = $true
+            continue
+        }
+        if ($inMcp -and $line -match '^\S') {
+            $inMcp = $false
+        }
+        if ($inMcp -and $line -match '^\s*#?\s*stdio_send_initialized_notification:') {
+            continue
+        }
+        $out.Add($line)
+    }
+    if (-not $written) { throw 'mcp: section not found in profile; refusing to guess.' }
+    [IO.File]::WriteAllLines($yaml, $out, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 function Get-RuntimeKey {
     if ($env:CONTROL_PLANE_API_KEY) { return }
     $candidate = if ($KeyFile) { $KeyFile } else { $defaultKeyFile }
@@ -212,12 +248,15 @@ switch ($Action) {
         Install-TunnelClient
         Protect-StateDir
         Ensure-Profile
+        Set-HealthListenerEphemeral
+        Set-StdioInitializedShim
         Write-Step 'Next: place the runtime key locally, then run -Action Doctor'
     }
     'Doctor' {
         if (-not (Test-Path -LiteralPath $exePath)) { throw 'Run -Action Setup first.' }
         Ensure-Profile
         Set-HealthListenerEphemeral
+        Set-StdioInitializedShim
         Get-RuntimeKey
         & $exePath --profile-dir $profileDir doctor --profile $profileName --explain
         exit $LASTEXITCODE
@@ -226,12 +265,14 @@ switch ($Action) {
         if (-not (Test-Path -LiteralPath $exePath)) { throw 'Run -Action Setup first.' }
         Ensure-Profile
         Set-HealthListenerEphemeral
+        Set-StdioInitializedShim
         Get-RuntimeKey
         # A stale URL from a dead process must never be reported as healthy.
         if (Test-Path -LiteralPath $healthUrlFile) { Remove-Item -LiteralPath $healthUrlFile -Force -ErrorAction SilentlyContinue }
         Protect-StateDir
         $env:CONTROL_PLANE_TUNNEL_ID = Get-TunnelId
         $env:CHATHAND_TUNNEL_HEALTH_FILE = $healthUrlFile
+        $env:MCP_STDIO_SEND_INITIALIZED_NOTIFICATION = 'true'
         Write-Step "Starting tunnel (profile $profileName). Keep this window open."
         Write-Step "Health URL is written to $healthUrlFile (ephemeral loopback port)."
         & $exePath --profile-dir $profileDir run --profile $profileName
@@ -245,6 +286,7 @@ switch ($Action) {
         if (-not (Test-Path -LiteralPath $exePath)) { throw 'Run -Action Setup first.' }
         Ensure-Profile
         Set-HealthListenerEphemeral
+        Set-StdioInitializedShim
         Get-RuntimeKey
         Stop-TunnelProcess
         Protect-StateDir
