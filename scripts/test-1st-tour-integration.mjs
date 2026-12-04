@@ -306,6 +306,21 @@ async function main() {
       const search = await realClient.call('workspace.search', { project: '1st_tour', query: '1st', path: '1st_Tour_V2_Project_Knowledge_Base.md' });
       assert.equal(search.isError, false);
 
+      // Verify Phase H read-only accessibility of key 1st_Tour directories without mutating any file
+      const requiredDirs = [
+        'research',
+        'research/Phase 2 Foundation',
+        'research/Phase 2.1 Readiness',
+        'research/Research Gate Closure',
+        'competition-infra'
+      ];
+      const accessibleDirs = {};
+      for (const dir of requiredDirs) {
+        const res = await realClient.call('workspace.inspect', { project: '1st_tour', path: dir, depth: 1 });
+        assert.equal(res.isError, false, `must be able to inspect ${dir}`);
+        accessibleDirs[dir] = res.structured.count;
+      }
+
       // Non-git real 1st_Tour workspace must NOT throw INTERNAL_ERROR!
       const diff = await realClient.call('workspace.diff', { project: '1st_tour' });
       assert.equal(diff.isError, false);
@@ -315,6 +330,7 @@ async function main() {
       return {
         defaultProject: broker.structured.defaultProject,
         entries: inspect.structured.count,
+        accessibleDirs,
         diffStatus: diff.structured.status,
         isGitRepo: diff.structured.isGitRepo
       };
@@ -502,7 +518,31 @@ async function main() {
       const ownRes = await client.call('jobs.get_result', { project: '1st_tour', jobId }, 'v7/1st-sess-a');
       assert.equal(ownRes.isError, false);
       assert.equal(ownRes.structured.job.projectId, '1st_tour');
-      return { jobId, agentStatus: waited.structured.job.status };
+
+      // jobs.ack_result: cross-project denied, cross-session denied, unknown/invalid denied,
+      // same-session ack succeeds and duplicate ack is idempotent!
+      const crossProjAck = await client.call('jobs.ack_result', { project: 'eims', jobId }, 'v7/1st-sess-a');
+      assert.equal(crossProjAck.isError, true);
+      assert.equal(crossProjAck.structured.code, 'JOB_NOT_FOUND');
+
+      const crossSessAck = await client.call('jobs.ack_result', { project: '1st_tour', jobId }, 'v7/1st-sess-b');
+      assert.equal(crossSessAck.isError, true);
+      assert.equal(crossSessAck.structured.code, 'SESSION_SCOPE_DENIED');
+
+      const badAck = await client.call('jobs.ack_result', { project: '1st_tour', jobId: 'not-a-uuid' }, 'v7/1st-sess-a');
+      assert.equal(badAck.isError, true);
+
+      const firstAck = await client.call('jobs.ack_result', { project: '1st_tour', jobId }, 'v7/1st-sess-a');
+      assert.equal(firstAck.isError, false);
+      assert.equal(firstAck.structured.status, 'acknowledged');
+      assert.equal(firstAck.structured.alreadyAcknowledged, false);
+
+      const dupAck = await client.call('jobs.ack_result', { project: '1st_tour', jobId }, 'v7/1st-sess-a');
+      assert.equal(dupAck.isError, false);
+      assert.equal(dupAck.structured.status, 'acknowledged');
+      assert.equal(dupAck.structured.alreadyAcknowledged, true);
+
+      return { jobId, agentStatus: waited.structured.job.status, ackVerified: true };
     });
 
     await check('1st_tour.audit_logging_preserves_project_separation_and_no_secrets', () => {

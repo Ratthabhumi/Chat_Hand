@@ -344,6 +344,62 @@ async function main() {
       return { totalStates: DIAGNOSTIC_STATE_IDS.length };
     });
 
+    await check('mcp.jobs_tools_exposure_honesty_14_vs_18_regression', async () => {
+      // Exact regression test for the 14-vs-18 ChatGPT mismatch:
+      // 1. Before session-c calls tools/list, Broker must NOT claim tools were listed or host-callable.
+      const beforeBroker = await srv.callTool('dwb_broker_status', {}, 'v7/session-c');
+      assert.equal(beforeBroker.isError, false);
+      assert.equal(beforeBroker.structured.sessionListedTools, null, 'sessionListedTools must be null before tools/list');
+      assert.equal(beforeBroker.structured.hostCallableExposure.status, 'UNKNOWN');
+      assert.equal(beforeBroker.structured.diagnostics.jobsToolsExposure['jobs.list'].serverRegistered, true);
+      assert.equal(beforeBroker.structured.diagnostics.jobsToolsExposure['jobs.list'].sessionListed, null);
+      assert.equal(beforeBroker.structured.diagnostics.jobsToolsExposure['jobs.list'].sessionVerifiedCallable, false);
+      assert.equal(beforeBroker.structured.diagnostics.jobsToolsExposure['jobs.list'].hostCallable, 'UNKNOWN');
+
+      // 2. Call tools/list for session-c and verify all 4 jobs.* tools have valid MCP schemas.
+      const listC = await srv.rpc('tools/list', { _meta: { 'openai/session': 'v7/session-c' } });
+      const byName = new Map(listC.result.tools.map((t) => [t.name, t]));
+      for (const name of ['jobs.list', 'jobs.wait', 'jobs.get_result', 'jobs.ack_result']) {
+        assert.ok(byName.has(name), `missing tool: ${name}`);
+        assert.equal(byName.get(name).inputSchema.type, 'object');
+        assert.equal(byName.get(name).inputSchema.additionalProperties, false);
+      }
+
+      // 3. After tools/list, sessionListedTools has 18 tools, but hostCallableExposure is STILL UNKNOWN
+      //    and jobs.list is NOT yet marked sessionVerifiedCallable until actually invoked!
+      const afterList = await srv.callTool('dwb_broker_status', {}, 'v7/session-c');
+      assert.equal(afterList.structured.sessionListedTools.length, 18);
+      assert.equal(afterList.structured.diagnostics.jobsToolsExposure['jobs.list'].sessionListed, true);
+      assert.equal(afterList.structured.diagnostics.jobsToolsExposure['jobs.list'].sessionVerifiedCallable, false);
+      assert.equal(afterList.structured.hostCallableExposure.status, 'UNKNOWN');
+
+      // 4. Invoke jobs.list + negative cases on jobs.wait / jobs.get_result / jobs.ack_result
+      const listed = await srv.callTool('jobs.list', { project: 'eims' }, 'v7/session-c');
+      assert.equal(listed.isError, false);
+      const unknownWait = await srv.callTool('jobs.wait', { project: 'eims', jobId: '00000000-0000-0000-0000-000000000000', timeoutMs: 1000 }, 'v7/session-c');
+      assert.equal(unknownWait.isError, true);
+      assert.equal(unknownWait.structured.code, 'JOB_NOT_FOUND');
+      const unknownGet = await srv.callTool('jobs.get_result', { project: 'eims', jobId: '00000000-0000-0000-0000-000000000000' }, 'v7/session-c');
+      assert.equal(unknownGet.isError, true);
+      assert.equal(unknownGet.structured.code, 'JOB_NOT_FOUND');
+      const unknownAck = await srv.callTool('jobs.ack_result', { project: 'eims', jobId: '00000000-0000-0000-0000-000000000000' }, 'v7/session-c');
+      assert.equal(unknownAck.isError, true);
+      assert.equal(unknownAck.structured.code, 'JOB_NOT_FOUND');
+
+      // 5. After actual invocation, sessionVerifiedCallable flips true ONLY for invoked tools,
+      //    while hostCallable remains UNKNOWN (local stdio invocation != ChatGPT host invocation).
+      const afterInvoke = await srv.callTool('dwb_broker_status', {}, 'v7/session-c');
+      for (const name of ['jobs.list', 'jobs.wait', 'jobs.get_result', 'jobs.ack_result']) {
+        assert.equal(afterInvoke.structured.diagnostics.jobsToolsExposure[name].sessionVerifiedCallable, true);
+        assert.equal(afterInvoke.structured.diagnostics.jobsToolsExposure[name].hostCallable, 'UNKNOWN');
+      }
+      // Audit log must record mcp.tools_list_served
+      const auditFiles = fs.readdirSync(path.join(STATE, 'audit')).filter((f) => f.endsWith('.jsonl'));
+      const auditText = auditFiles.map((f) => fs.readFileSync(path.join(STATE, 'audit', f), 'utf8')).join('\n');
+      assert.ok(auditText.includes('"event":"mcp.tools_list_served"'), 'mcp.tools_list_served must be audited');
+      return { verifiedLocally: ['jobs.list', 'jobs.wait', 'jobs.get_result', 'jobs.ack_result'], hostCallable: 'UNKNOWN' };
+    });
+
     await srv.stop();
 
     // Restart server and confirm deterministic catalog hash & capabilities

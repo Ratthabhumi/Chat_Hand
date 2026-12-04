@@ -119,15 +119,46 @@ export function createToolCatalog(initialTools, {
   }
 
   function listTools({ sessionId = null, projectId = null } = {}) {
+    const names = currentTools.map((t) => t.name);
     if (sessionId) {
+      const existing = sessions.get(sessionId);
       sessions.set(sessionId, {
         catalogHash: currentHash,
         catalogVersion,
         listedAt: new Date().toISOString(),
-        projectId: projectId || sessions.get(sessionId)?.projectId || null
+        listedTools: [...names],
+        verifiedCallableTools: existing?.verifiedCallableTools || new Set(),
+        projectId: projectId || existing?.projectId || null
       });
       evictOldest(sessions, MAX_TRACKED_SESSIONS);
     }
+    audit({
+      event: 'mcp.tools_list_served',
+      sessionId,
+      catalogVersion,
+      catalogHash: currentHash,
+      toolCount: names.length,
+      result: 'ok'
+    });
+    return currentTools;
+  }
+
+  function recordToolCall(toolName, { sessionId = null } = {}) {
+    if (!sessionId || !toolName) return;
+    const existing = sessions.get(sessionId) || {
+      catalogHash: null,
+      catalogVersion: null,
+      listedAt: null,
+      listedTools: null,
+      verifiedCallableTools: new Set(),
+      projectId: null
+    };
+    existing.verifiedCallableTools.add(toolName);
+    sessions.set(sessionId, existing);
+    evictOldest(sessions, MAX_TRACKED_SESSIONS);
+  }
+
+  function getRegisteredTools() {
     return currentTools;
   }
 
@@ -144,6 +175,8 @@ export function createToolCatalog(initialTools, {
         catalogHash: null,
         catalogVersion: null,
         listedAt: null,
+        listedTools: null,
+        verifiedCallableTools: new Set(),
         projectId: null
       });
       evictOldest(sessions, MAX_TRACKED_SESSIONS);
@@ -266,6 +299,10 @@ export function createToolCatalog(initialTools, {
     const sessionStale = Boolean(
       sessionState && sessionState.catalogHash && sessionState.catalogHash !== currentHash
     );
+    const verifiedCallable = sessionState?.verifiedCallableTools
+      ? [...sessionState.verifiedCallableTools].sort()
+      : [];
+    const registered = currentTools.map((t) => t.name);
     return {
       mode: dynamic ? 'dynamic' : 'static-immutable',
       listChanged: Boolean(dynamic),
@@ -275,14 +312,22 @@ export function createToolCatalog(initialTools, {
       catalogVersion,
       catalogHash: currentHash,
       toolCount: currentTools.length,
-      toolNames: currentTools.map((t) => t.name),
+      toolNames: registered,
+      registeredTools: registered,
       lastChangedAt,
       notificationsEmitted,
       unknownNotifications,
       sessionCatalogHash: sessionState?.catalogHash || null,
       sessionCatalogVersion: sessionState?.catalogVersion || null,
       sessionListedAt: sessionState?.listedAt || null,
-      sessionInventoryStale: sessionStale
+      sessionListedTools: sessionState?.listedTools ? [...sessionState.listedTools] : null,
+      sessionVerifiedCallableTools: verifiedCallable,
+      sessionInventoryStale: sessionStale,
+      hostCallableExposure: {
+        status: 'UNKNOWN',
+        verifiedByHostInvocation: false,
+        note: 'Server registration and tools/list delivery do not prove the ChatGPT host exposes or permits invoking these tools. Only an actual host tools/call invocation proves callability.'
+      }
     };
   }
 
@@ -293,9 +338,11 @@ export function createToolCatalog(initialTools, {
     get toolCount() { return currentTools.length; },
     get toolNames() { return new Set(currentNames); },
     getCapabilities,
+    getRegisteredTools,
     listTools,
     hasTool,
     recordInitialize,
+    recordToolCall,
     updateTools,
     handleNotification,
     isCancelled,

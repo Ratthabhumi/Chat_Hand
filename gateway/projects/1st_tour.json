@@ -50,6 +50,9 @@
   ],
   "protectedWriteGlobs": [
     "**/raw_evidence/**",
+    "**/raw/**",
+    "**/myfxbook_raw/**",
+    "**/evidence/**",
     "**/oos/**",
     "**/oos_consumed/**",
     "**/research_dossiers/**",

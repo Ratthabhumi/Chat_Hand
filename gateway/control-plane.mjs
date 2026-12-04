@@ -1661,6 +1661,11 @@ async function toolBrokerStatus(ctx) {
     },
     auditRecordsThisProcess: audit.count,
     limits: LIMITS,
+    registeredTools: catalogSnapshot.registeredTools,
+    sessionListedTools: catalogSnapshot.sessionListedTools,
+    sessionVerifiedCallableTools: catalogSnapshot.sessionVerifiedCallableTools,
+    hostCallableExposure: catalogSnapshot.hostCallableExposure,
+    exposedToolsNote: 'exposedTools is a legacy alias for server registeredTools only. It does NOT prove ChatGPT host exposure or callability; check sessionListedTools, sessionVerifiedCallableTools, and hostCallableExposure.',
     exposedTools: [...TOOL_NAMES]
   });
 }
@@ -1709,10 +1714,19 @@ function toolSessionStatus(ctx) {
       catalogVersion: catalogSnapshot.catalogVersion,
       catalogHash: catalogSnapshot.catalogHash,
       sessionCatalogHash: catalogSnapshot.sessionCatalogHash,
+      sessionListedAt: catalogSnapshot.sessionListedAt,
+      sessionListedTools: catalogSnapshot.sessionListedTools,
+      sessionVerifiedCallableTools: catalogSnapshot.sessionVerifiedCallableTools,
       sessionInventoryStale: catalogSnapshot.sessionInventoryStale,
-      hostCatalogFreshness: 'UNKNOWN'
+      hostCatalogFreshness: 'UNKNOWN',
+      hostCallableExposure: catalogSnapshot.hostCallableExposure
     },
-    exposedTools: CATALOG.listTools().map((tool) => ({
+    registeredTools: catalogSnapshot.registeredTools,
+    sessionListedTools: catalogSnapshot.sessionListedTools,
+    sessionVerifiedCallableTools: catalogSnapshot.sessionVerifiedCallableTools,
+    hostCallableExposure: catalogSnapshot.hostCallableExposure,
+    exposedToolsNote: 'exposedTools lists server-registered tools for backward compatibility only and does not prove host-side callability.',
+    exposedTools: CATALOG.getRegisteredTools().map((tool) => ({
       name: tool.name,
       readOnly: tool.annotations?.readOnlyHint === true,
       classification: classifyCapability(tool.name).classification
@@ -3426,6 +3440,7 @@ async function handle(message) {
       audit.record({ event: 'tool.cancelled', tool: name, sessionId: ctx.sessionId, rpcId: String(id), result: 'cancelled' });
       return fail(-32800, 'Request cancelled');
     }
+    CATALOG.recordToolCall(name, { sessionId: sessionOf(ctx) });
     try {
       const result = await dispatch(ctx);
       if (result?.isError && ['PATH_OUTSIDE_WORKSPACE', 'PATH_TRAVERSAL_SEGMENT', 'PATH_REPARSE_ESCAPE', 'PATH_UNC_DENIED', 'PATH_DEVICE_NAMESPACE', 'PROJECT_NOT_FOUND', 'PROJECT_DISABLED'].includes(result?.structuredContent?.code)) {

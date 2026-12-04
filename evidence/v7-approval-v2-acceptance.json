@@ -1,6 +1,6 @@
 {
   "suite": "v7-approval-v2-acceptance",
-  "ts": "2026-12-04T15:17:00.159Z",
+  "ts": "2026-12-04T15:48:03.196Z",
   "summary": {
     "passed": 11,
     "failed": 0,
@@ -16,7 +16,7 @@
       "name": "v2.confined_read_only_without_approval",
       "status": "PASS",
       "detail": {
-        "commandJobId": "ebfb630e-1e49-4e33-868d-ccff66ae4808",
+        "commandJobId": "0270a0c5-e948-4fe8-87f4-8a42717d624b",
         "authorization": "confined_read_only"
       }
     },
@@ -44,7 +44,7 @@
       "name": "v2.cross_project_and_cross_session_read_denied",
       "status": "PASS",
       "detail": {
-        "jobId": "00fc7e0c-fc30-470e-b4fd-3bc10444b881"
+        "jobId": "395d4d43-7736-4d8b-9879-91612eb9bd8f"
       }
     },
     {

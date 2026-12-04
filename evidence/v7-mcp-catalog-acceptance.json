@@ -1,10 +1,10 @@
 {
   "suite": "v7-mcp-catalog-acceptance",
-  "ts": "2026-12-04T15:16:56.223Z",
+  "ts": "2026-12-04T15:48:00.163Z",
   "summary": {
-    "passed": 9,
+    "passed": 10,
     "failed": 0,
-    "total": 9
+    "total": 10
   },
   "results": [
     {
@@ -66,6 +66,19 @@
       "status": "PASS",
       "detail": {
         "totalStates": 12
+      }
+    },
+    {
+      "name": "mcp.jobs_tools_exposure_honesty_14_vs_18_regression",
+      "status": "PASS",
+      "detail": {
+        "verifiedLocally": [
+          "jobs.list",
+          "jobs.wait",
+          "jobs.get_result",
+          "jobs.ack_result"
+        ],
+        "hostCallable": "UNKNOWN"
       }
     },
     {

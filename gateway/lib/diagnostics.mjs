@@ -243,13 +243,29 @@ export function evaluateDiagnostics({
   const states = {};
   for (const item of statesList) states[item.id] = item;
 
+  const registeredSet = new Set(catalog.registeredTools || catalog.toolNames || []);
+  const sessionListedSet = Array.isArray(catalog.sessionListedTools) ? new Set(catalog.sessionListedTools) : null;
+  const sessionVerifiedSet = new Set(catalog.sessionVerifiedCallableTools || []);
+  const jobsToolsExposure = {};
+  for (const jobTool of ['jobs.list', 'jobs.wait', 'jobs.get_result', 'jobs.ack_result']) {
+    jobsToolsExposure[jobTool] = {
+      serverRegistered: registeredSet.has(jobTool),
+      sessionListed: sessionListedSet ? sessionListedSet.has(jobTool) : null,
+      sessionVerifiedCallable: sessionVerifiedSet.has(jobTool),
+      hostCallable: hostObserved
+        ? (observedHostCatalog.toolNames.includes(jobTool) ? 'LISTED_ON_HOST' : 'MISSING_ON_HOST')
+        : 'UNKNOWN'
+    };
+  }
+
   return {
     layers: {
       serverReadiness: brokerReady && tunnelReady ? 'READY' : (brokerReady ? 'BROKER_ONLY_TUNNEL_DEGRADED' : 'UNAVAILABLE'),
       registryInventory: registryLoaded ? (registryStale ? 'STALE' : 'READY') : 'UNAVAILABLE',
-      sessionExposure: sessionStale ? 'STALE' : 'CONSISTENT',
+      sessionExposure: sessionStale ? 'STALE' : (sessionListedSet ? 'LISTED' : 'NOT_LISTED_IN_SESSION'),
       hostCatalogFreshness: hostObserved ? (hostStale ? 'STALE' : 'MATCHES_SERVER') : 'UNKNOWN'
     },
+    jobsToolsExposure,
     hostCompatibility: {
       pluginScope: 'USER / PRIVATE (App-bound wrapper; no MCP config or dynamic-tools field in plugin package)',
       dynamicToolsWorkspaceSetting: 'UNKNOWN — OpenAI "Use dynamic tools" is documented for ChatGPT Business/Enterprise/Edu workspace custom MCP connections; eligibility and auto-refetch behavior for a USER-scoped PRIVATE App are not verified without live host testing.',
